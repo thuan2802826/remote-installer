@@ -13,14 +13,14 @@ RequestExecutionLevel admin
 SetCompressor lzma
 SetDatablockOptimize on
 
-VIProductVersion "1.2.1.0"
+VIProductVersion "1.2.2.0"
 VIAddVersionKey "ProductName" "Remote (remote.serverlab.cv)"
 VIAddVersionKey "CompanyName" "ServerLab - remote.serverlab.cv"
 VIAddVersionKey "FileDescription" "Remote Setup - enroll this computer at remote.serverlab.cv"
 VIAddVersionKey "InternalName" "Remote-Setup"
 VIAddVersionKey "OriginalFilename" "Remote-Setup.exe"
-VIAddVersionKey "ProductVersion" "1.2.1.0"
-VIAddVersionKey "FileVersion" "1.2.1.0"
+VIAddVersionKey "ProductVersion" "1.2.2.0"
+VIAddVersionKey "FileVersion" "1.2.2.0"
 VIAddVersionKey "LegalCopyright" "ServerLab (remote.serverlab.cv); includes unmodified RustDesk (AGPL-3.0)"
 VIAddVersionKey "Comments" "One-click remote access enrollment for remote.serverlab.cv. The one-time setup code is in the downloaded filename, not inside this file."
 
@@ -32,6 +32,36 @@ VIAddVersionKey "Comments" "One-click remote access enrollment for remote.server
 
 Var LangCode
 
+!define MUI_WELCOMEPAGE_TITLE "$(welcome_title)"
+!define MUI_WELCOMEPAGE_TEXT "$(welcome_text)"
+!define MUI_LICENSEPAGE_TEXT_HEADER "$(license_header)"
+!define MUI_INSTFILESPAGE_TITLE "$(instfiles_header)"
+!define MUI_INSTFILESPAGE_TEXT "$(instfiles_sub)"
+!define MUI_FINISHPAGE_TITLE "$(finish_title)"
+!define MUI_FINISHPAGE_TEXT "$(finish_text)"
+
+!define MUI_UNCONFIRMPAGE_TEXT "$(uninstall_confirm)"
+!define MUI_UNINSTFILESPAGE_TITLE "$(instfiles_header)"
+!define MUI_UNINSTFILESPAGE_TEXT "$(instfiles_sub)"
+!define MUI_UNFINISHPAGE_TITLE "$(finish_title)"
+!define MUI_UNFINISHPAGE_TEXT "$(uninstall_done)"
+
+!insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_LICENSE "LICENSE.txt"
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_PAGE_FINISH
+
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_UNPAGE_FINISH
+
+!insertmacro MUI_LANGUAGE "VIETNAMESE"
+!insertmacro MUI_LANGUAGE "ENGLISH"
+!insertmacro MUI_LANGUAGE "KOREAN"
+!insertmacro MUI_LANGUAGE "SIMPCHINESE"
+
+; LangString must come AFTER MUI_LANGUAGE or every custom string
+; renders empty (blank Welcome page, empty error popup in v1.2.1).
 LangString welcome_title ${LANG_VIETNAMESE} "Remote"
 LangString welcome_title ${LANG_ENGLISH} "Remote"
 LangString welcome_title ${LANG_KOREAN} "Remote"
@@ -67,10 +97,10 @@ LangString finish_text ${LANG_ENGLISH} "Remote has been installed and remote acc
 LangString finish_text ${LANG_KOREAN} "Remote가 설치되었으며 원격 액세스 등록이 완료되었습니다."
 LangString finish_text ${LANG_SIMPCHINESE} "Remote 已安装完成，远程访问注册已完成。"
 
-LangString gui_failed ${LANG_VIETNAMESE} "Không thể hoàn tất đăng ký Remote. Mã lỗi: $0"
-LangString gui_failed ${LANG_ENGLISH} "Remote enrollment failed. Error code: $0"
-LangString gui_failed ${LANG_KOREAN} "Remote 등록에 실패했습니다. 오류 코드: $0"
-LangString gui_failed ${LANG_SIMPCHINESE} "Remote 注册失败。错误代码：$0"
+LangString gui_failed ${LANG_VIETNAMESE} "Không thể hoàn tất đăng ký Remote. Mã lỗi: $0.$\nNhật ký: $COMMONAPPDATA\Remote\setup.log"
+LangString gui_failed ${LANG_ENGLISH} "Remote enrollment failed. Error code: $0.$\nLog: $COMMONAPPDATA\Remote\setup.log"
+LangString gui_failed ${LANG_KOREAN} "Remote 등록에 실패했습니다. 오류 코드: $0.$\n로그: $COMMONAPPDATA\Remote\setup.log"
+LangString gui_failed ${LANG_SIMPCHINESE} "Remote 注册失败。错误代码：$0。$\n日志：$COMMONAPPDATA\Remote\setup.log"
 
 LangString uninstall_confirm ${LANG_VIETNAMESE} "Bạn có chắc muốn gỡ cài đặt Remote không?"
 LangString uninstall_confirm ${LANG_ENGLISH} "Are you sure you want to uninstall Remote?"
@@ -87,33 +117,6 @@ LangString installing ${LANG_ENGLISH} "Enrolling Remote..."
 LangString installing ${LANG_KOREAN} "Remote 등록 중..."
 LangString installing ${LANG_SIMPCHINESE} "正在注册 Remote..."
 
-!define MUI_WELCOMEPAGE_TITLE "$(welcome_title)"
-!define MUI_WELCOMEPAGE_TEXT "$(welcome_text)"
-!define MUI_LICENSEPAGE_TEXT_HEADER "$(license_header)"
-!define MUI_INSTFILESPAGE_TITLE "$(instfiles_header)"
-!define MUI_INSTFILESPAGE_TEXT "$(instfiles_sub)"
-!define MUI_FINISHPAGE_TITLE "$(finish_title)"
-!define MUI_FINISHPAGE_TEXT "$(finish_text)"
-
-!define MUI_UNCONFIRMPAGE_TEXT "$(uninstall_confirm)"
-!define MUI_UNINSTFILESPAGE_TITLE "$(instfiles_header)"
-!define MUI_UNINSTFILESPAGE_TEXT "$(instfiles_sub)"
-!define MUI_UNFINISHPAGE_TITLE "$(finish_title)"
-!define MUI_UNFINISHPAGE_TEXT "$(uninstall_done)"
-
-!insertmacro MUI_PAGE_WELCOME
-!insertmacro MUI_PAGE_LICENSE "LICENSE.txt"
-!insertmacro MUI_PAGE_INSTFILES
-!insertmacro MUI_PAGE_FINISH
-
-!insertmacro MUI_UNPAGE_CONFIRM
-!insertmacro MUI_UNPAGE_INSTFILES
-!insertmacro MUI_UNPAGE_FINISH
-
-!insertmacro MUI_LANGUAGE "VIETNAMESE"
-!insertmacro MUI_LANGUAGE "ENGLISH"
-!insertmacro MUI_LANGUAGE "KOREAN"
-!insertmacro MUI_LANGUAGE "SIMPCHINESE"
 
 Function .onInit
     SetShellVarContext all
@@ -170,7 +173,7 @@ Section "Install"
     WriteUninstaller "$INSTDIR\Uninstall.exe"
 
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Remote" "DisplayName" "Remote"
-    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Remote" "DisplayVersion" "1.2.1"
+    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Remote" "DisplayVersion" "1.2.2"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Remote" "Publisher" "ServerLab - remote.serverlab.cv"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Remote" "URLInfoAbout" "https://remote.serverlab.cv/"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Remote" "HelpLink" "https://remote.serverlab.cv/"

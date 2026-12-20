@@ -6,7 +6,32 @@ mod system;
 
 extern crate native_windows_gui as nwg;
 
-use std::{cell::RefCell, env, path::PathBuf, rc::Rc, sync::mpsc, thread};
+use std::{cell::RefCell, env, fs::OpenOptions, io::Write, path::PathBuf, rc::Rc, sync::mpsc, thread};
+
+/// Diagnostic log at %ProgramData%\Remote\setup.log. Never log the setup
+/// code, password or any token — steps and error kinds only.
+pub fn log(msg: &str) {
+    let dir = env::var("ProgramData").map(PathBuf::from)
+        .unwrap_or_else(|_| env::temp_dir()).join("Remote");
+    if std::fs::create_dir_all(&dir).is_ok() {
+        if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(dir.join("setup.log")) {
+            let secs = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+            let _ = writeln!(f, "[{secs}] {msg}");
+        }
+    }
+}
+
+fn fail_name(e: &install::Fail) -> String {
+    match e {
+        install::Fail::Invalid => "invalid-credentials".into(),
+        install::Fail::Network => "network".into(),
+        install::Fail::Server => "server".into(),
+        install::Fail::Limit => "limit".into(),
+        install::Fail::Token => "token".into(),
+        install::Fail::Generic(m) => format!("generic: {m}"),
+    }
+}
 
 enum Msg {
     Step(install::Step),
@@ -49,6 +74,17 @@ struct State {
 }
 
 fn main() {
+    // A panic must never be silent: record it before the process dies so
+    // the NSIS error popup can point at setup.log with the real cause.
+    std::panic::set_hook(Box::new(|info| {
+        let payload = info.payload().downcast_ref::<&str>().map(|s| s.to_string())
+            .or_else(|| info.payload().downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "unknown panic".into());
+        let loc = info.location().map(|l| format!("{}:{}", l.file(), l.line()))
+            .unwrap_or_default();
+        log(&format!("PANIC {loc} {payload}"));
+    }));
+    log("setup GUI starting");
     nwg::init().unwrap();
     let mut font = nwg::Font::default();
     nwg::Font::builder().family("Segoe UI").size(16).build(&mut font).unwrap();
@@ -126,7 +162,11 @@ fn main() {
     nwg::bind_event_handler(&wh, &wh, move |evt, _, handle| {
         if handle == a.window.handle {
             if evt == nwg::Event::OnWindowClose {
-                a.state.borrow_mut().exit_code = 2;
+                // Closing after a successful install must keep exit 0.
+                let mut st = a.state.borrow_mut();
+                if st.exit_code != 0 { st.exit_code = 2; }
+                log(&format!("window closed, exit_code={}", st.exit_code));
+                drop(st);
                 nwg::stop_thread_dispatch();
             }
         } else if handle == a.install.handle && evt == nwg::Event::OnButtonClick {
@@ -175,9 +215,14 @@ fn check_code_async(a: &Rc<App>) {
     a.state.borrow_mut().rx = Some(rx);
     a.status.set_text(i18n::strings(i18n::Lang::from_code(&a.state.borrow().lang)).checking_code);
     let notice = a.notice.sender();
+    log("code-info: checking filename code");
     thread::spawn(move || {
         let r = install::code_info(&normalized)
             .map(|i| (i.username, i.device_name, i.language));
+        match &r {
+            Ok((user, device, _)) => log(&format!("code-info ok: account={user} device={device}")),
+            Err(e) => log(&format!("code-info failed: {}", fail_name(e))),
+        }
         let _ = tx.send(Msg::CodeInfo(r));
         notice.notice();
     });
@@ -241,27 +286,37 @@ fn start(a: &Rc<App>) {
 }
 
 fn drain(a: &Rc<App>) {
+    // Collect first, process after: holding `state.borrow()` across the
+    // loop while CodeInfo(Ok) calls `borrow_mut()` panicked with
+    // "already borrowed" and panic=abort killed the GUI ~0.5s after it
+    // opened (v1.2.1 Korea-machine crash). Never borrow across handling.
+    let msgs: Vec<Msg> = {
+        let st = a.state.borrow();
+        match st.rx.as_ref() {
+            Some(rx) => rx.try_iter().collect(),
+            None => Vec::new(),
+        }
+    };
     let mut done = None;
-    if let Some(rx) = a.state.borrow().rx.as_ref() {
-        while let Ok(m) = rx.try_recv() {
-            match m {
-                Msg::Step(s) => { let st = i18n::strings(i18n::Lang::from_code(&a.state.borrow().lang)); a.status.set_text(match s { install::Step::Login => st.login_step, install::Step::Install => st.install_step, install::Step::Config => st.config_step, install::Step::Enroll => st.enroll_step, install::Step::Task => st.task_step }); }
-                Msg::Done(u) => done = Some(Ok(u)),
-                Msg::Fail(e, token) => done = Some(Err((e, token))),
-                Msg::CodeInfo(Ok((user, device, language))) => {
-                    let touched = a.state.borrow().lang_touched;
-                    a.state.borrow_mut().code_info = Some((user, device));
-                    if !touched {
-                        let l = i18n::Lang::from_code(&language);
-                        a.state.borrow_mut().lang = l.code().into();
-                        a.lang.set_selection(Some(l.index()));
-                    }
-                    a.status.set_text("");
-                    apply_lang(a);
+    for m in msgs {
+        match m {
+            Msg::Step(s) => { let st = i18n::strings(i18n::Lang::from_code(&a.state.borrow().lang)); a.status.set_text(match s { install::Step::Login => st.login_step, install::Step::Install => st.install_step, install::Step::Config => st.config_step, install::Step::Enroll => st.enroll_step, install::Step::Task => st.task_step }); }
+            Msg::Done(u) => done = Some(Ok(u)),
+            Msg::Fail(e, token) => done = Some(Err((e, token))),
+            Msg::CodeInfo(Ok((user, device, language))) => {
+                let touched = a.state.borrow().lang_touched;
+                a.state.borrow_mut().code_info = Some((user, device));
+                if !touched {
+                    let l = i18n::Lang::from_code(&language);
+                    a.state.borrow_mut().lang = l.code().into();
+                    a.lang.set_selection(Some(l.index()));
                 }
-                Msg::CodeInfo(Err(_)) => {
-                    a.status.set_text(i18n::strings(i18n::Lang::from_code(&a.state.borrow().lang)).err_token);
-                }
+                a.status.set_text("");
+                apply_lang(a);
+                log("code-info applied to GUI");
+            }
+            Msg::CodeInfo(Err(_)) => {
+                a.status.set_text(i18n::strings(i18n::Lang::from_code(&a.state.borrow().lang)).err_token);
             }
         }
     }
@@ -273,13 +328,27 @@ fn drain(a: &Rc<App>) {
         a.user.set_enabled(true);
         a.pass.set_enabled(true);
         match r {
-            Ok(u) => { let s = i18n::strings(i18n::Lang::from_code(&st.lang)); a.status.set_text(&s.done.replace("{user}", &u)); st.exit_code = 0; a.install.set_enabled(false); }
+            Ok(u) => {
+                let s = i18n::strings(i18n::Lang::from_code(&st.lang));
+                a.status.set_text(&s.done.replace("{user}", &u));
+                st.exit_code = 0;
+                a.install.set_enabled(false);
+                log("install done, closing GUI with exit 0");
+                drop(st);
+                // NSIS finish page follows; do not strand the user here.
+                nwg::stop_thread_dispatch();
+            }
             Err((e, true)) if matches!(e, install::Fail::Token) => {
+                log(&format!("install failed: {}", fail_name(&e)));
                 st.code_info = None;
                 a.account.set_text(i18n::strings(i18n::Lang::from_code(&st.lang)).login_needed);
                 a.status.set_text(i18n::strings(i18n::Lang::from_code(&st.lang)).err_token);
             }
-            Err((e, _)) => { let s = i18n::strings(i18n::Lang::from_code(&st.lang)); a.status.set_text(match e { install::Fail::Invalid => s.err_invalid, install::Fail::Network => s.err_network, install::Fail::Server => s.err_server, install::Fail::Limit => s.err_limit, install::Fail::Token => s.err_token, install::Fail::Generic(_) => s.err_generic }); }
+            Err((e, _)) => {
+                log(&format!("install failed: {}", fail_name(&e)));
+                let s = i18n::strings(i18n::Lang::from_code(&st.lang));
+                a.status.set_text(match e { install::Fail::Invalid => s.err_invalid, install::Fail::Network => s.err_network, install::Fail::Server => s.err_server, install::Fail::Limit => s.err_limit, install::Fail::Token => s.err_token, install::Fail::Generic(_) => s.err_generic });
+            }
         }
     }
 }

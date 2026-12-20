@@ -85,7 +85,10 @@ jobs:
           $hits = Select-String -Path crates/*/*.rs,crates/*/src/*.rs,installer/Remote.nsi -Pattern 'sc\.exe|schtasks|icacls|PLUGINSDIR' -ErrorAction SilentlyContinue
           if ($hits) { $hits; throw "LOLBin spawn or temp payload found in installer sources" }
           "no sc/schtasks/icacls spawns, no PLUGINSDIR temp payload; SCM + Task Scheduler COM + ACL APIs instead"
-          if ($vi.FileVersion -ne '1.2.1.0') { throw "FileVersion not bumped" }
+          $nsi = Get-Content installer/Remote.nsi -Raw
+          if ($nsi.IndexOf('MUI_LANGUAGE') -gt $nsi.IndexOf('LangString welcome_title')) { throw 'LangString declared before MUI_LANGUAGE: custom strings render empty' }
+          'NSIS LangString order OK (after MUI_LANGUAGE)'
+          if ($vi.FileVersion -ne '1.2.2.0') { throw "FileVersion not bumped" }
 
 
       - name: GUI manifest + loader smoke test (Common Controls v6)
@@ -109,6 +112,51 @@ jobs:
             "remote-setup.exe loader smoke PASS pid=$($g.Id) title=$($g.MainWindowTitle)"
           } finally {
             Stop-Process -Id $g.Id -Force -ErrorAction SilentlyContinue
+          }
+
+
+      - name: GUI filename-code + mock code-info regression test
+        shell: pwsh
+        run: |
+          # v1.2.1 died ~0.5s after opening when code-info succeeded
+          # (RefCell borrow held across drain). Reproduce that exact path:
+          # code in filename + mock code-info success, GUI must stay alive.
+          $job = Start-Job -ScriptBlock {
+            $l = [Net.HttpListener]::new()
+            $l.Prefixes.Add('http://127.0.0.1:18765/')
+            $l.Start()
+            try {
+              while ($true) {
+                $ctx = $l.GetContext()
+                $body = [Text.Encoding]::UTF8.GetBytes('{"username":"ci-user","deviceName":"ci-device","language":"vn"}')
+                $ctx.Response.ContentType = 'application/json'
+                $ctx.Response.OutputStream.Write($body, 0, $body.Length)
+                $ctx.Response.Close()
+              }
+            } finally { $l.Stop() }
+          }
+          try {
+            Start-Sleep 2
+            $env:REMOTE_API_BASE = 'http://127.0.0.1:18765'
+            $env:ProgramData = "$PWD\ci-programdata"
+            $g = Start-Process 'target/release/remote-setup.exe' -ArgumentList '--payload','installer/payload','--lang','vn','--installer-exe','Remote-Setup-8K2P9-4QX7M-3ND6R-9T5W1-7BCD2-E.exe' -PassThru
+            Start-Sleep 6
+            $g.Refresh()
+            if ($g.HasExited) { throw "GUI died on code-info success, exit=$($g.ExitCode)" }
+            if ($g.MainWindowHandle -eq 0) { throw 'GUI alive but no main window after code-info' }
+            $log = Get-Content "$env:ProgramData\Remote\setup.log" -Raw
+            $log
+            if ($log -notmatch 'code-info ok') { throw 'setup.log lacks code-info ok' }
+            if ($log -notmatch 'code-info applied') { throw 'setup.log lacks code-info applied (drain path)' }
+            if ($log -match 'PANIC') { throw 'setup.log contains PANIC' }
+            [void]$g.CloseMainWindow()
+            if (-not $g.WaitForExit(10000)) { throw 'GUI did not exit after window close' }
+            "GUI code-info regression PASS, close exit=$($g.ExitCode)"
+            if ($g.ExitCode -ne 2) { throw "close-before-install exit should be 2, got $($g.ExitCode)" }
+          } finally {
+            Stop-Job $job -ErrorAction SilentlyContinue
+            Remove-Job $job -Force -ErrorAction SilentlyContinue
+            Remove-Item Env:REMOTE_API_BASE -ErrorAction SilentlyContinue
           }
 
       - name: Task Scheduler COM self-test (real create/run/delete)

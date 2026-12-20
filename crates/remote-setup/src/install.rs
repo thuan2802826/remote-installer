@@ -4,6 +4,18 @@ use serde_json::{json, Value};
 use std::{env, fs, path::{Path, PathBuf}, thread, time::Duration};
 
 pub const API: &str = "https://remote.serverlab.cv";
+
+/// API base. REMOTE_API_BASE is honoured ONLY for loopback so CI can run
+/// the GUI against a mock code-info server; production always uses API.
+fn api_base() -> String {
+    if let Ok(v) = env::var("REMOTE_API_BASE") {
+        let v = v.trim_end_matches('/').to_owned();
+        if v.starts_with("http://127.0.0.1:") || v.starts_with("http://localhost:") {
+            return v;
+        }
+    }
+    API.to_owned()
+}
 pub const HOST: &str = "remote.serverlab.cv";
 pub const KEY: &str = "pqI2OeRmxa2xYmoOqLHDTeyzyPwAA6nXukibyOL7cV8=";
 
@@ -36,7 +48,7 @@ fn field(v: &Value, name: &str) -> Result<String, Fail> {
 
 pub fn login(user: &str, pass: &str) -> Result<(String, String), Fail> {
     let v = post_json(
-        &format!("{API}/api/installer/login"),
+        &format!("{}/api/installer/login", api_base()),
         json!({ "username": user, "password": pass }),
     ).map_err(|e| api_fail(e, true))?;
     Ok((field(&v, "enrollToken")?, field(&v, "username")?))
@@ -52,7 +64,7 @@ pub struct CodeInfo {
 /// which account/device it binds to before anything is installed.
 pub fn code_info(code: &str) -> Result<CodeInfo, Fail> {
     let v = post_json(
-        &format!("{API}/api/installer/code-info"),
+        &format!("{}/api/installer/code-info", api_base()),
         json!({ "code": code }),
     ).map_err(|e| api_fail(e, false))?;
     Ok(CodeInfo {
@@ -72,10 +84,12 @@ pub fn run(
         crate::system::remove_meshcentral();
     }
 
+    crate::log("install step: rustdesk");
     progress(Step::Install);
     crate::system::install_rustdesk(&o.payload_dir.join("rustdesk.exe"))
         .map_err(|e| Fail::Generic(e.to_string()))?;
 
+    crate::log("install step: config");
     progress(Step::Config);
     let pw = gen_password();
     crate::system::restart_service();
@@ -106,11 +120,12 @@ pub fn run(
     }
     let id = id.ok_or_else(|| Fail::Generic("unable to obtain RustDesk ID".into()))?;
 
+    crate::log("install step: enroll");
     progress(Step::Enroll);
     let hostname = env::var("COMPUTERNAME").unwrap_or_default();
     let name = if device_name.trim().is_empty() { hostname.clone() } else { device_name.trim().to_owned() };
     let enrolled = post_json(
-        &format!("{API}/api/enroll"),
+        &format!("{}/api/enroll", api_base()),
         json!({
             "enrollToken": token,
             "rustdeskId": id,
@@ -125,6 +140,7 @@ pub fn run(
     let device_id = field(&enrolled, "deviceId")?;
     let device_token = field(&enrolled, "deviceToken")?;
 
+    crate::log("install step: heartbeat task");
     progress(Step::Task);
     crate::system::install_agent(
         &o.payload_dir.join("remote-agent.exe"),
