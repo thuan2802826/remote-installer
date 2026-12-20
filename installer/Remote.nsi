@@ -97,10 +97,10 @@ LangString finish_text ${LANG_ENGLISH} "Remote has been installed and remote acc
 LangString finish_text ${LANG_KOREAN} "Remote가 설치되었으며 원격 액세스 등록이 완료되었습니다."
 LangString finish_text ${LANG_SIMPCHINESE} "Remote 已安装完成，远程访问注册已完成。"
 
-LangString gui_failed ${LANG_VIETNAMESE} "Không thể hoàn tất đăng ký Remote. Mã lỗi: $0.$\nNhật ký: $COMMONAPPDATA\Remote\setup.log"
-LangString gui_failed ${LANG_ENGLISH} "Remote enrollment failed. Error code: $0.$\nLog: $COMMONAPPDATA\Remote\setup.log"
-LangString gui_failed ${LANG_KOREAN} "Remote 등록에 실패했습니다. 오류 코드: $0.$\n로그: $COMMONAPPDATA\Remote\setup.log"
-LangString gui_failed ${LANG_SIMPCHINESE} "Remote 注册失败。错误代码：$0。$\n日志：$COMMONAPPDATA\Remote\setup.log"
+LangString gui_failed ${LANG_VIETNAMESE} "Không thể hoàn tất đăng ký Remote. Mã lỗi: $0.$\nNhật ký: C:\ProgramData\Remote\setup.log"
+LangString gui_failed ${LANG_ENGLISH} "Remote enrollment failed. Error code: $0.$\nLog: C:\ProgramData\Remote\setup.log"
+LangString gui_failed ${LANG_KOREAN} "Remote 등록에 실패했습니다. 오류 코드: $0.$\n로그: C:\ProgramData\Remote\setup.log"
+LangString gui_failed ${LANG_SIMPCHINESE} "Remote 注册失败。错误代码：$0。$\n日志：C:\ProgramData\Remote\setup.log"
 
 LangString uninstall_confirm ${LANG_VIETNAMESE} "Bạn có chắc muốn gỡ cài đặt Remote không?"
 LangString uninstall_confirm ${LANG_ENGLISH} "Are you sure you want to uninstall Remote?"
