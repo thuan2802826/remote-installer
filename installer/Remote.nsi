@@ -109,9 +109,7 @@ LangString installing ${LANG_SIMPCHINESE} "正在注册 Remote..."
 Function .onInit
     SetShellVarContext all
 
-    ${If} $LANGUAGE == 0
-        !insertmacro MUI_LANGDLL_DISPLAY
-    ${EndIf}
+    !insertmacro MUI_LANGDLL_DISPLAY
 
     StrCmp $LANGUAGE 1066 0 +2
         StrCpy $LangCode "vn"
