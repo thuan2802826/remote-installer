@@ -115,7 +115,8 @@ fn main() {
     app.pass.set_visible(!token_mode);
 
     let a = app.clone();
-    nwg::bind_event_handler(&a.window.handle, &a.window.handle, move |evt, _, handle| {
+    let wh = a.window.handle.clone();
+    nwg::bind_event_handler(&wh, &wh, move |evt, _, handle| {
         if handle == a.window.handle {
             if evt == nwg::Event::OnWindowClose {
                 a.state.borrow_mut().exit_code = 2;
