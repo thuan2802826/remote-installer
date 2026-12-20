@@ -106,6 +106,7 @@ fn main() {
         state: RefCell::new(State { lang, busy: false, rx: None, exit_code: 1, trailer, payload_dir: payload }),
     });
 
+    app.status.set_text("");
     apply_lang(&app);
     let token_mode = app.state.borrow().trailer.is_some();
     app.account.set_visible(true);

@@ -1,4 +1,4 @@
-Unicode true
+﻿Unicode true
 
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
@@ -15,6 +15,8 @@ VIAddVersionKey "CompanyName" "Remote"
 VIAddVersionKey "FileDescription" "Remote Setup - one-click remote access enrollment"
 VIAddVersionKey "LegalCopyright" "Remote installer; includes unmodified RustDesk (AGPL-3.0)"
 
+!define MUI_WELCOMEFINISHPAGE_BITMAP "assets\welcome.bmp"
+!define MUI_UNWELCOMEFINISHPAGE_BITMAP "assets\welcome.bmp"
 !define MUI_ICON "assets\remote.ico"
 !define MUI_UNICON "assets\remote.ico"
 !define MUI_ABORTWARNING
