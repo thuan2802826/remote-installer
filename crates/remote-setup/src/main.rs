@@ -48,7 +48,9 @@ fn now() -> i64 {
 
 fn main() {
     nwg::init().unwrap();
-    nwg::Font::set_global_default("Segoe UI", 16).unwrap();
+    let mut font = nwg::Font::default();
+    nwg::Font::builder().family("Segoe UI").size(16).build(&mut font).unwrap();
+    nwg::Font::set_global_default(Some(font));
 
     let args: Vec<String> = env::args().collect();
     let get = |name: &str| args.windows(2).find(|x| x[0] == name).map(|x| x[1].clone());
@@ -84,7 +86,7 @@ fn main() {
     let mut user = nwg::TextInput::default();
     nwg::TextInput::builder().parent(&window).position((120, 170)).size((300, 30)).build(&mut user).unwrap();
     let mut pass = nwg::TextInput::default();
-    nwg::TextInput::builder().parent(&window).position((120, 212)).size((300, 30)).password(true).build(&mut pass).unwrap();
+    nwg::TextInput::builder().parent(&window).position((120, 212)).size((300, 30)).password(Some('●')).build(&mut pass).unwrap();
 
     let mut mesh = nwg::CheckBox::default();
     nwg::CheckBox::builder().parent(&window).position((24, 256)).size((410, 26))
