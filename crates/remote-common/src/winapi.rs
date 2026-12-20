@@ -274,7 +274,7 @@ pub fn delete_task(name: &str) {
 // ---------- ACL: SYSTEM + Administrators full control, nothing else ----------
 
 /// Equivalent of the old
-/// `icacls <path> /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F`
+/// `acl-cli <path> /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F`
 /// (inheritance flags only when `inherit` is set, i.e. for directories).
 pub fn restrict_acl(path: &str, inherit: bool) -> bool {
     unsafe {
