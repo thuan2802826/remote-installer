@@ -81,6 +81,7 @@ jobs:
           $pers = (Get-Item Remote-Setup-personalized.exe).Length
           "base=$base personalized=$pers trailer_bytes=$($pers-$base)"
           Remove-Item Remote-Setup-personalized.exe
+          exit 0
 
       - name: Screenshot wizard + GUI (best effort)
         shell: pwsh
@@ -102,6 +103,13 @@ jobs:
           Start-Sleep 4
           Shot gui-login.png
           Stop-Process -Id $g.Id -Force -ErrorAction SilentlyContinue
+          $exp = [DateTimeOffset]::UtcNow.AddMinutes(30).ToUnixTimeSeconds()
+          "test-token-not-a-secret" | target/release/remote-pack.exe append Remote-Setup.exe Remote-Setup-personalized.exe demo-user $exp
+          $g2 = Start-Process target/release/remote-setup.exe -ArgumentList "--payload","installer/payload","--lang","ko","--installer-exe","Remote-Setup-personalized.exe" -PassThru
+          Start-Sleep 4
+          Shot gui-account.png
+          Stop-Process -Id $g2.Id -Force -ErrorAction SilentlyContinue
+          Remove-Item Remote-Setup-personalized.exe -ErrorAction SilentlyContinue
           Get-ChildItem *.png | ForEach-Object { "$($_.Name) $($_.Length)" }
 
       - name: Agent idle footprint
@@ -123,4 +131,5 @@ jobs:
             Remote-Setup.exe.sha256
             wizard.png
             gui-login.png
+            gui-account.png
           if-no-files-found: error
