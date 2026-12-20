@@ -193,10 +193,10 @@ Section "Uninstall"
     Delete "$INSTDIR\Uninstall.exe"
     RMDir "$INSTDIR"
 
-    Delete "$COMMONAPPDATA\Remote\device.json"
-    Delete "$COMMONAPPDATA\Remote\heartbeat.log"
-    Delete "$COMMONAPPDATA\Remote\remote-agent.exe"
-    RMDir "$COMMONAPPDATA\Remote"
+    Delete "$APPDATA\Remote\device.json"
+    Delete "$APPDATA\Remote\heartbeat.log"
+    Delete "$APPDATA\Remote\remote-agent.exe"
+    RMDir "$APPDATA\Remote"
 
     DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Remote"
 SectionEnd
