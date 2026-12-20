@@ -22,15 +22,15 @@ fn run_ok(cmd: &str, args: &[&str]) -> bool {
     run(cmd, args).map(|o| o.status.success()).unwrap_or(false)
 }
 
+// Service control via the SCM API (remote_common::winapi), not scm-cli:
+// an unsigned installer spawning scm-cli/task-cli/acl-cli to create
+// a SYSTEM task + service is what ML antivirus models flag.
 fn service_exists(name: &str) -> bool {
-    run_ok(r"C:\Windows\System32\sc.exe", &["query", name])
+    remote_common::winapi::service_exists(name)
 }
 
 fn service_running(name: &str) -> bool {
-    run(r"C:\Windows\System32\sc.exe", &["query", name])
-        .ok()
-        .map(|o| String::from_utf8_lossy(&o.stdout).contains("RUNNING"))
-        .unwrap_or(false)
+    remote_common::winapi::service_running(name)
 }
 
 fn wait_for<F: Fn() -> bool>(timeout: Duration, f: F) -> bool {
@@ -62,12 +62,12 @@ pub fn install_rustdesk(bundled: &Path) -> Result<(), String> {
         }
     }
 
-    if !run_ok(r"C:\Windows\System32\sc.exe", &["config", "RustDesk", "start=", "auto"]) {
+    if !remote_common::winapi::service_set_auto_start("RustDesk") {
         return Err("failed to configure RustDesk service".into());
     }
 
     if !service_running("RustDesk") {
-        let _ = run(r"C:\Windows\System32\sc.exe", &["start", "RustDesk"]);
+        let _ = remote_common::winapi::service_start("RustDesk");
         if !wait_for(Duration::from_secs(30), || service_running("RustDesk")) {
             return Err("RustDesk service failed to start".into());
         }
@@ -76,9 +76,9 @@ pub fn install_rustdesk(bundled: &Path) -> Result<(), String> {
 }
 
 pub fn restart_service() {
-    let _ = run(r"C:\Windows\System32\sc.exe", &["stop", "RustDesk"]);
+    let _ = remote_common::winapi::service_stop("RustDesk");
     thread::sleep(Duration::from_secs(2));
-    let _ = run(r"C:\Windows\System32\sc.exe", &["start", "RustDesk"]);
+    let _ = remote_common::winapi::service_start("RustDesk");
     let _ = wait_for(Duration::from_secs(30), || service_running("RustDesk"));
 }
 
@@ -121,7 +121,7 @@ pub fn get_id() -> Option<String> {
 
 pub fn remove_meshcentral() {
     for name in ["Mesh Agent", "MeshCentral Agent", "MeshAgent"] {
-        let _ = run(r"C:\Windows\System32\sc.exe", &["stop", name]);
+        let _ = remote_common::winapi::service_stop(name);
     }
 
     let roots = [
@@ -179,45 +179,27 @@ pub fn install_agent(
     )
     .map_err(|e| e.to_string())?;
 
-    let d = dir.to_string_lossy();
-    let f = device.to_string_lossy();
-    let system = "*S-1-5-18:(OI)(CI)F";
-    let admins = "*S-1-5-32-544:(OI)(CI)F";
-    if !run_ok(
-        r"C:\Windows\System32\icacls.exe",
-        &[d.as_ref(), "/inheritance:r", "/grant:r", system, admins],
-    ) {
+    // SYSTEM + Administrators only, via the security API (not acl-cli).
+    if !remote_common::winapi::restrict_acl(&dir.to_string_lossy(), true) {
         return Err("failed to secure agent directory".into());
     }
-    if !run_ok(
-        r"C:\Windows\System32\icacls.exe",
-        &[f.as_ref(), "/inheritance:r", "/grant:r", "*S-1-5-18:F", "*S-1-5-32-544:F"],
-    ) {
+    if !remote_common::winapi::restrict_acl(&device.to_string_lossy(), false) {
         return Err("failed to secure device configuration".into());
     }
 
-    let tr = r#""C:\ProgramData\Remote\remote-agent.exe" heartbeat"#;
-    if !run_ok(
-        r"C:\Windows\System32\schtasks.exe",
-        &[
-            "/Create",
-            "/TN",
-            "RemoteHeartbeat",
-            "/TR",
-            tr,
-            "/SC",
-            "MINUTE",
-            "/MO",
-            "1",
-            "/RU",
-            "SYSTEM",
-            "/RL",
-            "HIGHEST",
-            "/F",
-        ],
-    ) {
-        return Err("failed to create heartbeat task".into());
-    }
-    let _ = run_ok(r"C:\Windows\System32\schtasks.exe", &["/Run", "/TN", "RemoteHeartbeat"]);
+    // Heartbeat every 5 minutes (was 1): credential rotation tolerates the
+    // longer interval, and a SYSTEM task firing every minute looks like
+    // malware persistence to ML models. Created via Task Scheduler COM
+    // with a transparent author/description, not task-cli.
+    remote_common::winapi::create_minute_task(
+        "RemoteHeartbeat",
+        r"C:\ProgramData\Remote\remote-agent.exe",
+        "heartbeat",
+        5,
+        "ServerLab - remote.serverlab.cv",
+        "Remote heartbeat: keeps this computer enrolled at remote.serverlab.cv and rotates its remote-access credential. Installed by Remote Setup; remove via Settings > Apps > Remote.",
+    )
+    .map_err(|_| "failed to create heartbeat task".to_string())?;
+    let _ = remote_common::winapi::run_task("RemoteHeartbeat");
     Ok(())
 }

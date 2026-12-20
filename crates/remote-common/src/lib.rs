@@ -1,3 +1,6 @@
+#[cfg(windows)]
+pub mod winapi;
+
 use getrandom::getrandom;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

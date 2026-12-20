@@ -81,6 +81,21 @@ jobs:
           $hits = Select-String -Path crates/*/*.rs,crates/*/src/*.rs,installer/Remote.nsi -Pattern 'ExecutionPolicy|powershell' -ErrorAction SilentlyContinue
           if ($hits) { $hits; throw "PowerShell found in installer sources" }
           "no PowerShell / ExecutionPolicy Bypass in installer; enroll+heartbeat are native Rust"
+          # ML-AV hygiene: no LOLBin child processes, no temp-exec payload.
+          $hits = Select-String -Path crates/*/*.rs,crates/*/src/*.rs,installer/Remote.nsi -Pattern 'sc\.exe|schtasks|icacls|PLUGINSDIR' -ErrorAction SilentlyContinue
+          if ($hits) { $hits; throw "LOLBin spawn or temp payload found in installer sources" }
+          "no sc/schtasks/icacls spawns, no PLUGINSDIR temp payload; SCM + Task Scheduler COM + ACL APIs instead"
+          if ($vi.FileVersion -ne '1.2.0.0') { throw "FileVersion not bumped" }
+
+      - name: Task Scheduler COM self-test (real create/run/delete)
+        shell: pwsh
+        run: |
+          & target/release/remote-agent.exe task-selftest
+          "task-selftest exit=$LASTEXITCODE"
+          if ($LASTEXITCODE -ne 0) { throw "Task Scheduler COM self-test failed" }
+          $left = Get-ScheduledTask -TaskName RemoteHeartbeatSelfTest -ErrorAction SilentlyContinue
+          if ($left) { throw "self-test task was not deleted" }
+          "scheduled-task COM path proven on runner, task cleaned up"
 
       - name: Screenshot wizard + GUI (best effort)
         shell: pwsh
@@ -116,7 +131,7 @@ jobs:
           & target/release/remote-agent.exe heartbeat
           $sw.Stop()
           "remote-agent heartbeat (no device.json) exit=$LASTEXITCODE elapsed_ms=$($sw.ElapsedMilliseconds) size=$((Get-Item target/release/remote-agent.exe).Length)"
-          "agent is not resident: scheduled task runs it 1x/minute, idle RAM = 0"
+          "agent is not resident: scheduled task runs it every 5 minutes, idle RAM = 0"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4

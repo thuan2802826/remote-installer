@@ -129,11 +129,7 @@ fn confirm(
 }
 
 fn cleanup(base: &Path, device_path: &Path, log_path: &Path) {
-    let _ = Command::new(r"C:\Windows\System32\schtasks.exe")
-        .args(["/Delete", "/TN", "RemoteHeartbeat", "/F"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+    remote_common::winapi::delete_task("RemoteHeartbeat");
     let exe = r"C:\Program Files\RustDesk\rustdesk.exe";
     let _ = Command::new(exe)
         .arg("--uninstall-service")
@@ -156,6 +152,26 @@ fn main() {
     };
     let device_path = base.join("device.json");
     let log_path = base.join("heartbeat.log");
+
+    // CI smoke test: create + run + delete a throwaway task through the
+    // same Task Scheduler COM path the installer uses. Exit 0 = works.
+    if env::args().nth(1).as_deref() == Some("task-selftest") {
+        let exe = env::current_exe().unwrap_or_default();
+        let ok = remote_common::winapi::create_minute_task(
+            "RemoteHeartbeatSelfTest",
+            &exe.to_string_lossy(),
+            "heartbeat",
+            5,
+            "ServerLab - remote.serverlab.cv",
+            "Remote installer CI self-test task (deleted immediately).",
+        )
+        .is_ok();
+        if ok {
+            let _ = remote_common::winapi::run_task("RemoteHeartbeatSelfTest");
+            remote_common::winapi::delete_task("RemoteHeartbeatSelfTest");
+        }
+        std::process::exit(if ok { 0 } else { 1 });
+    }
 
     if env::args().nth(1).as_deref() == Some("cleanup") {
         cleanup(&base, &device_path, &log_path);

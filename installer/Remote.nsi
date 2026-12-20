@@ -7,16 +7,20 @@ Name "Remote"
 OutFile "..\Remote-Setup.exe"
 InstallDir "$PROGRAMFILES64\Remote"
 RequestExecutionLevel admin
-SetCompressor /SOLID lzma
+; Non-solid LZMA: a solid-compressed 27MB overlay on an unsigned SFX
+; reads as packed to ML antivirus models. Per-file compression costs a
+; little size and keeps each payload file individually recognisable.
+SetCompressor lzma
+SetDatablockOptimize on
 
-VIProductVersion "1.1.0.0"
+VIProductVersion "1.2.0.0"
 VIAddVersionKey "ProductName" "Remote (remote.serverlab.cv)"
 VIAddVersionKey "CompanyName" "ServerLab - remote.serverlab.cv"
 VIAddVersionKey "FileDescription" "Remote Setup - enroll this computer at remote.serverlab.cv"
 VIAddVersionKey "InternalName" "Remote-Setup"
 VIAddVersionKey "OriginalFilename" "Remote-Setup.exe"
-VIAddVersionKey "ProductVersion" "1.1.0.0"
-VIAddVersionKey "FileVersion" "1.1.0.0"
+VIAddVersionKey "ProductVersion" "1.2.0.0"
+VIAddVersionKey "FileVersion" "1.2.0.0"
 VIAddVersionKey "LegalCopyright" "ServerLab (remote.serverlab.cv); includes unmodified RustDesk (AGPL-3.0)"
 VIAddVersionKey "Comments" "One-click remote access enrollment for remote.serverlab.cv. The one-time setup code is in the downloaded filename, not inside this file."
 
@@ -136,27 +140,37 @@ FunctionEnd
 Section "Install"
     SetShellVarContext all
 
-    SetOutPath "$PLUGINSDIR\payload"
+    ; Payload goes straight to the install directory (Program Files),
+    ; never extracted to %TEMP% and executed from there: temp-exec of a
+    ; dropped binary is a classic dropper pattern ML models flag.
+    SetOutPath "$INSTDIR"
     File "payload\rustdesk.exe"
     File "payload\remote-setup.exe"
     File "payload\remote-agent.exe"
 
     DetailPrint "$(installing)"
 
-    ExecWait '"$PLUGINSDIR\payload\remote-setup.exe" --payload "$PLUGINSDIR\payload" --installer-exe "$EXEPATH" --lang $LangCode' $0
+    ExecWait '"$INSTDIR\remote-setup.exe" --payload "$INSTDIR" --installer-exe "$EXEPATH" --lang $LangCode' $0
 
     ${If} $0 != 0
+        ; Enrollment did not complete: leave no half-installed payload.
+        Delete "$INSTDIR\rustdesk.exe"
+        Delete "$INSTDIR\remote-setup.exe"
+        Delete "$INSTDIR\remote-agent.exe"
+        RMDir "$INSTDIR"
         MessageBox MB_ICONSTOP "$(gui_failed)"
         Abort
     ${EndIf}
 
-    SetOutPath "$INSTDIR"
-    File "payload\remote-agent.exe"
+    ; Setup GUI and the bundled RustDesk copy are install-time only
+    ; (RustDesk itself is installed under Program Files\RustDesk).
+    Delete "$INSTDIR\remote-setup.exe"
+    Delete "$INSTDIR\rustdesk.exe"
 
     WriteUninstaller "$INSTDIR\Uninstall.exe"
 
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Remote" "DisplayName" "Remote"
-    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Remote" "DisplayVersion" "1.1.0"
+    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Remote" "DisplayVersion" "1.2.0"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Remote" "Publisher" "ServerLab - remote.serverlab.cv"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Remote" "URLInfoAbout" "https://remote.serverlab.cv/"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Remote" "HelpLink" "https://remote.serverlab.cv/"
