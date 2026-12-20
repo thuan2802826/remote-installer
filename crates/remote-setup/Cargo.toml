@@ -9,4 +9,4 @@ serde_json = "1"
 ureq = { version = "2", features = ["json"] }
 getrandom = "0.2"
 remote-common = { path = "../remote-common" }
-native-windows-gui = { version = "1.0.13", features = ["notice", "combobox", "checkbox"] }
+native-windows-gui = { version = "1.0.13", features = ["notice", "combobox"] }
