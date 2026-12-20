@@ -1,0 +1,12 @@
+[package]
+name = "remote-setup"
+version = "1.0.0"
+edition = "2021"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "2", features = ["json"] }
+getrandom = "0.2"
+remote-common = { path = "../remote-common" }
+native-windows-gui = { version = "1.0.13", features = ["notice", "combobox", "checkbox"] }

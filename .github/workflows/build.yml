@@ -1,0 +1,126 @@
+name: Build Remote-Setup
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  RUSTDESK_VERSION: "1.5.5"
+  RUSTDESK_SHA256: "24102101febd3cecd44a31b015c36221bb21bd5369a580435252b43353888cd9"
+  RUSTDESK_URL: "https://github.com/rustdesk/rustdesk/releases/download/1.5.5/rustdesk-1.5.5-x86_64.exe"
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (stable, MSVC)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build Rust binaries (LTO, opt-size, strip)
+        shell: pwsh
+        run: |
+          cargo build --release --workspace
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem target/release/*.exe | ForEach-Object {
+            "{0} {1:N0} bytes" -f $_.Name, $_.Length
+          }
+
+      - name: Download pinned official RustDesk and verify
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force installer/payload | Out-Null
+          Invoke-WebRequest $env:RUSTDESK_URL -OutFile installer/payload/rustdesk.exe
+          $hash = (Get-FileHash installer/payload/rustdesk.exe -Algorithm SHA256).Hash.ToLower()
+          "rustdesk $env:RUSTDESK_VERSION sha256=$hash"
+          if ($hash -ne $env:RUSTDESK_SHA256) { throw "RustDesk SHA256 mismatch" }
+          $sig = Get-AuthenticodeSignature installer/payload/rustdesk.exe
+          "authenticode status=$($sig.Status) signer=$($sig.SignerCertificate.Subject)"
+          if ($sig.Status -ne 'Valid') { Write-Warning "RustDesk Authenticode not Valid: $($sig.Status)" }
+
+      - name: Stage payload
+        shell: pwsh
+        run: |
+          Copy-Item target/release/remote-setup.exe installer/payload/
+          Copy-Item target/release/remote-agent.exe installer/payload/
+          Get-ChildItem installer/payload | ForEach-Object { "{0} {1:N0} bytes" -f $_.Name, $_.Length }
+
+      - name: Install NSIS
+        shell: pwsh
+        run: choco install nsis -y --no-progress
+
+      - name: Compile NSIS installer
+        shell: pwsh
+        run: |
+          $makensis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          & $makensis /V2 installer/Remote.nsi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $f = Get-Item Remote-Setup.exe
+          $hash = (Get-FileHash Remote-Setup.exe -Algorithm SHA256).Hash.ToLower()
+          "Remote-Setup.exe $($f.Length) bytes sha256=$hash"
+          "$hash  Remote-Setup.exe" | Out-File -Encoding ascii Remote-Setup.exe.sha256
+          (Get-Item Remote-Setup.exe).VersionInfo | Format-List ProductName,FileDescription,CompanyName,FileVersion,LegalCopyright
+
+      - name: Trailer test (personalized PE parse)
+        shell: pwsh
+        run: |
+          $exp = [DateTimeOffset]::UtcNow.AddMinutes(30).ToUnixTimeSeconds()
+          "test-token-not-a-secret" | target/release/remote-pack.exe append Remote-Setup.exe Remote-Setup-personalized.exe demo-user $exp
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          target/release/remote-pack.exe verify Remote-Setup-personalized.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          target/release/remote-pack.exe verify Remote-Setup.exe
+          if ($LASTEXITCODE -eq 0) { throw "base installer unexpectedly has trailer" }
+          "base has no trailer (expected), personalized parses OK"
+          $base = (Get-Item Remote-Setup.exe).Length
+          $pers = (Get-Item Remote-Setup-personalized.exe).Length
+          "base=$base personalized=$pers trailer_bytes=$($pers-$base)"
+          Remove-Item Remote-Setup-personalized.exe
+
+      - name: Screenshot wizard + GUI (best effort)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+          function Shot($path) {
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
+          }
+          $p = Start-Process Remote-Setup.exe -PassThru
+          Start-Sleep 6
+          Shot wizard.png
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          $g = Start-Process target/release/remote-setup.exe -ArgumentList "--payload","installer/payload","--lang","vn" -PassThru
+          Start-Sleep 4
+          Shot gui-login.png
+          Stop-Process -Id $g.Id -Force -ErrorAction SilentlyContinue
+          Get-ChildItem *.png | ForEach-Object { "$($_.Name) $($_.Length)" }
+
+      - name: Agent idle footprint
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $sw = [Diagnostics.Stopwatch]::StartNew()
+          & target/release/remote-agent.exe heartbeat
+          $sw.Stop()
+          "remote-agent heartbeat (no device.json) exit=$LASTEXITCODE elapsed_ms=$($sw.ElapsedMilliseconds) size=$((Get-Item target/release/remote-agent.exe).Length)"
+          "agent is not resident: scheduled task runs it 1x/minute, idle RAM = 0"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Remote-Setup
+          path: |
+            Remote-Setup.exe
+            Remote-Setup.exe.sha256
+            wizard.png
+            gui-login.png
+          if-no-files-found: error

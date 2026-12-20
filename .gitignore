@@ -1,0 +1,4 @@
+/target
+/Remote-Setup.exe
+/installer/payload/
+*.sha256

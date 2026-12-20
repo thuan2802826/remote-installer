@@ -1,0 +1,16 @@
+Remote Setup
+
+This installer enrolls this computer into your Remote account for one-click
+remote access. It installs the official, unmodified RustDesk client
+(https://github.com/rustdesk/rustdesk), which is free software licensed under
+the GNU Affero General Public License v3.0 (AGPL-3.0). RustDesk source code
+is available at the address above; a fork is kept at
+https://github.com/thuan2802826/rustdesk
+
+The Remote installer, setup GUI and heartbeat agent are original code in
+https://github.com/thuan2802826/remote-installer
+
+By continuing you agree that this computer will accept remote sessions from
+your Remote account using an internal credential generated on this machine.
+You can remove Remote at any time from Windows Settings > Apps; uninstalling
+removes the heartbeat task, device credential and the RustDesk service.
