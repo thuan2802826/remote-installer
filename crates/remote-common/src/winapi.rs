@@ -8,11 +8,11 @@
 //! through the documented SCM / Task Scheduler COM / security APIs keeps
 //! behaviour identical without the suspicious child processes.
 
-use windows::core::{BSTR, PCWSTR};
-use windows::Win32::Foundation::{LocalFree, HLOCAL};
+use windows::core::{BSTR, PCWSTR, VARIANT};
+use windows::Win32::Foundation::{LocalFree, HLOCAL, VARIANT_BOOL};
 use windows::Win32::Security::Authorization::{ConvertStringSidToSidW, SetNamedSecurityInfoW, SE_FILE_OBJECT};
 use windows::Win32::Security::{
-    AddAccessAllowedAceEx, InitializeAcl, ACL, DACL_SECURITY_INFORMATION,
+    AddAccessAllowedAceEx, InitializeAcl, ACE_REVISION, ACL, DACL_SECURITY_INFORMATION,
     PROTECTED_DACL_SECURITY_INFORMATION, PSID,
 };
 use windows::Win32::Storage::FileSystem::FILE_ALL_ACCESS;
@@ -23,7 +23,8 @@ use windows::Win32::System::Services::{
     ChangeServiceConfigW, CloseServiceHandle, ControlService, OpenSCManagerW, OpenServiceW,
     QueryServiceStatusEx, StartServiceW, SC_HANDLE, SC_MANAGER_CONNECT, SC_STATUS_PROCESS_INFO,
     SERVICE_AUTO_START, SERVICE_CHANGE_CONFIG, SERVICE_CONTROL_STOP, SERVICE_NO_CHANGE,
-    SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_START, SERVICE_STATUS, SERVICE_STATUS_PROCESS,
+    ENUM_SERVICE_TYPE, SERVICE_ERROR, SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_START,
+    SERVICE_STATUS, SERVICE_STATUS_PROCESS,
     SERVICE_STOP,
 };
 use windows::Win32::System::TaskScheduler::{
@@ -31,7 +32,6 @@ use windows::Win32::System::TaskScheduler::{
     TASK_CREATE_OR_UPDATE, TASK_INSTANCES_IGNORE_NEW, TASK_LOGON_SERVICE_ACCOUNT,
     TASK_RUNLEVEL_HIGHEST, TASK_TRIGGER_TIME,
 };
-use windows::Win32::System::Variant::VARIANT;
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -85,9 +85,9 @@ pub fn service_set_auto_start(name: &str) -> bool {
     unsafe {
         ChangeServiceConfigW(
             svc.0,
-            SERVICE_NO_CHANGE,
+            ENUM_SERVICE_TYPE(SERVICE_NO_CHANGE),
             SERVICE_AUTO_START,
-            SERVICE_NO_CHANGE,
+            SERVICE_ERROR(SERVICE_NO_CHANGE),
             PCWSTR::null(),
             PCWSTR::null(),
             None,
@@ -190,11 +190,11 @@ pub fn create_minute_task(
             .map_err(|e| format!("SetRunLevel: {e}"))?;
 
         let settings = def.Settings().map_err(|e| format!("Settings: {e}"))?;
-        let _ = settings.SetEnabled(true);
-        let _ = settings.SetAllowDemandStart(true);
+        let _ = settings.SetEnabled(VARIANT_BOOL(-1));
+        let _ = settings.SetAllowDemandStart(VARIANT_BOOL(-1));
         let _ = settings.SetMultipleInstances(TASK_INSTANCES_IGNORE_NEW);
         let _ = settings.SetExecutionTimeLimit(&BSTR::from("PT2M"));
-        let _ = settings.SetStartWhenAvailable(true);
+        let _ = settings.SetStartWhenAvailable(VARIANT_BOOL(-1));
 
         let triggers = def.Triggers().map_err(|e| format!("Triggers: {e}"))?;
         let trigger = triggers
@@ -213,7 +213,7 @@ pub fn create_minute_task(
             .map_err(|e| format!("SetInterval: {e}"))?;
         // Empty duration = repeat indefinitely.
         let _ = repetition.SetDuration(&BSTR::from(""));
-        let _ = repetition.SetStopAtDurationEnd(false);
+        let _ = repetition.SetStopAtDurationEnd(VARIANT_BOOL(0));
 
         let actions = def.Actions().map_err(|e| format!("Actions: {e}"))?;
         let action = actions
@@ -284,7 +284,7 @@ pub fn restrict_acl(path: &str, inherit: bool) -> bool {
             let mut sid = PSID::default();
             if ConvertStringSidToSidW(PCWSTR(w.as_ptr()), &mut sid).is_err() {
                 for s in sids {
-                    let _ = LocalFree(Some(HLOCAL(s.0)));
+                    let _ = LocalFree(HLOCAL(s.0));
                 }
                 return false;
             }
@@ -294,14 +294,14 @@ pub fn restrict_acl(path: &str, inherit: bool) -> bool {
         // ACL header + 2 ACEs (header + mask + SID). 256 bytes is ample.
         let mut acl_buf = vec![0u8; 256];
         let acl = acl_buf.as_mut_ptr() as *mut ACL;
-        let mut ok = InitializeAcl(acl, acl_buf.len() as u32, 2).is_ok();
+        let mut ok = InitializeAcl(acl, acl_buf.len() as u32, ACE_REVISION(2)).is_ok();
         // OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE
         let flags: u8 = if inherit { 0x01 | 0x02 } else { 0 };
         if ok {
             for sid in &sids {
                 ok = AddAccessAllowedAceEx(
                     acl,
-                    2,
+                    ACE_REVISION(2),
                     flags,
                     FILE_ALL_ACCESS.0,
                     *sid,
@@ -326,7 +326,7 @@ pub fn restrict_acl(path: &str, inherit: bool) -> bool {
             .is_ok();
         }
         for s in sids {
-            let _ = LocalFree(Some(HLOCAL(s.0)));
+            let _ = LocalFree(HLOCAL(s.0));
         }
         ok
     }
