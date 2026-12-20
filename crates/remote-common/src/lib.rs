@@ -126,6 +126,42 @@ pub fn append_trailer(input: &Path, output: &Path, trailer: &Trailer) -> io::Res
     dest.flush()
 }
 
+pub const CODE_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+pub const CODE_LEN: usize = 26; // 130 bits
+
+/// Normalize a filename/manual enrollment code: grouping, case and the
+/// look-alike letters O/I/L are forgiven. Returns the canonical 26 chars.
+pub fn normalize_code(input: &str) -> Option<String> {
+    let mut out = String::with_capacity(CODE_LEN);
+    for c in input.trim().chars() {
+        if c == '-' || c == ' ' || c == '_' { continue; }
+        let c = match c.to_ascii_uppercase() { 'O' => '0', 'I' | 'L' => '1', x => x };
+        if !CODE_ALPHABET.contains(&(c as u8)) { return None; }
+        out.push(c);
+    }
+    if out.len() == CODE_LEN { Some(out) } else { None }
+}
+
+pub fn group_code(code: &str) -> String {
+    code.as_bytes().chunks(5)
+        .map(|x| std::str::from_utf8(x).unwrap_or(""))
+        .collect::<Vec<_>>().join("-")
+}
+
+/// Extract the one-time code from `Remote-Setup-<code>.exe`, tolerating the
+/// suffixes browsers/messengers add: ` (1)`, ` - Copy`, `(2)`, etc.
+pub fn code_from_filename(path: &Path) -> Option<String> {
+    let stem = path.file_stem()?.to_str()?;
+    let rest = stem.strip_prefix("Remote-Setup-")
+        .or_else(|| stem.strip_prefix("remote-setup-"))?;
+    // Take the leading run of code/group characters; anything after a space
+    // or parenthesis is a browser/messenger suffix, not part of the code.
+    let head: String = rest.chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+    normalize_code(&head)
+}
+
 pub fn gen_password() -> String {
     let mut bytes = [0u8; 32];
     getrandom(&mut bytes).expect("secure random generation failed");
@@ -161,5 +197,33 @@ pub fn post_json(url: &str, body: Value) -> Result<Value, ApiError> {
         Ok(response) => response.into_json().map_err(|_| ApiError::Network),
         Err(ureq::Error::Status(code, _)) => Err(ApiError::Status(code)),
         Err(ureq::Error::Transport(_)) => Err(ApiError::Network),
+    }
+}
+
+#[cfg(test)]
+mod code_tests {
+    use super::*;
+    use std::path::PathBuf;
+    #[test]
+    fn filename_code_plain() {
+        let p = PathBuf::from("Remote-Setup-8K2P9-4QX7M-3ND6R-9T5W1-7BCD2-E.exe");
+        assert_eq!(code_from_filename(&p).as_deref(), Some("8K2P94QX7M3ND6R9T5W17BCD2E"));
+    }
+    #[test]
+    fn filename_code_browser_suffix() {
+        for name in ["Remote-Setup-8K2P9-4QX7M-3ND6R-9T5W1-7BCD2-E (1).exe",
+                     "Remote-Setup-8K2P9-4QX7M-3ND6R-9T5W1-7BCD2-E - Copy.exe",
+                     "Remote-Setup-8k2p94qx7m3nd6r9t5w17bcd2e.exe"] {
+            assert_eq!(code_from_filename(&PathBuf::from(name)).as_deref(),
+                       Some("8K2P94QX7M3ND6R9T5W17BCD2E"), "{name}");
+        }
+    }
+    #[test]
+    fn filename_without_code() {
+        assert_eq!(code_from_filename(&PathBuf::from("Remote-Setup.exe")), None);
+        assert_eq!(code_from_filename(&PathBuf::from("setup.exe")), None);
+        assert_eq!(normalize_code("short"), None);
+        assert_eq!(normalize_code("8K2P9 4QX7M 3ND6R 9T5W1 7BCD2 E").as_deref(),
+                   Some("8K2P94QX7M3ND6R9T5W17BCD2E"));
     }
 }

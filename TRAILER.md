@@ -1,31 +1,22 @@
-# Personalized installer trailer
+# Filename setup code (replaces the old trailer)
 
-The web flow "Add computer" downloads a per-account `Remote-Setup.exe`: the
-base installer built by GitHub Actions with a small trailer appended after the
-PE/NSIS data. The token never appears in the filename, URL or logs.
+The web flow "Add computer" downloads `Remote-Setup-<code>.exe`. The exe
+bytes are the identical template for every account (same hash, so Windows
+reputation can accumulate); the one-time code lives only in the filename
+and as a SHA-256 hash in the backend DB. Nothing account-specific is
+appended to or embedded in the exe.
 
-## Format
-
-```
-[payload JSON bytes][footer 18 bytes]
-payload: {"token":"<one-time enrollment token>","username":"<account>","expiresAt":<unix secs>}
-footer:  magic 8 bytes ASCII "RMTTRL01"
-         version u16 LE = 1
-         payload_len u32 LE (1..=8192)
-         crc32 u32 LE (IEEE) of payload
-```
-
-## Rules
-
-- Token is one-time, short TTL, bound to the account server-side. Reuse must
-  be rejected by `/api/enroll` (401/403/410); the installer then falls back to
-  username/password login.
-- No password or long-term key is ever embedded.
-- The setup GUI reads the trailer from the outer installer exe path passed by
-  NSIS (`--installer-exe`), shows "added to account: <username>" before
-  installing, and enrolls with the token. Missing/expired trailer shows the
-  login form instead.
-- Backend appends with the `remote-pack` tool from this repo:
-  `echo <token> | remote-pack append Remote-Setup.exe out.exe <username> <expiresAtUnix>`
-  (token via stdin only). `remote-pack verify <exe>` prints username/expiry
-  and token length, never the token.
+- Code: 26 chars, Crockford-style alphabet (no I/L/O/U), grouped in
+  the filename, 130 bits. One-time, 45-minute TTL, bound to account +
+  device name/note/language. Creating a new code cancels older unused ones.
+- Installer parses the code from its own filename (tolerates ` (1)`,
+  ` - Copy` suffixes), validates via `POST /api/installer/code-info`
+  (does not consume), shows account + device name, then enrolls.
+- If the file was renamed, the GUI code field accepts the fallback code
+  shown on the web after download. Account login remains a last fallback.
+- Enroll/heartbeat are native Rust HTTPS JSON. No PowerShell, no
+  ExecutionPolicy Bypass. Heartbeat is a SYSTEM scheduled task running the
+  signed-metadata native agent once a minute (not resident).
+- Installer is unsigned until a code-signing certificate exists; metadata
+  carries publisher/domain (ServerLab - remote.serverlab.cv),
+  InternalName and OriginalFilename.

@@ -23,11 +23,11 @@ fn run_ok(cmd: &str, args: &[&str]) -> bool {
 }
 
 fn service_exists(name: &str) -> bool {
-    run_ok("sc.exe", &["query", name])
+    run_ok(r"C:\Windows\System32\sc.exe", &["query", name])
 }
 
 fn service_running(name: &str) -> bool {
-    run("sc.exe", &["query", name])
+    run(r"C:\Windows\System32\sc.exe", &["query", name])
         .ok()
         .map(|o| String::from_utf8_lossy(&o.stdout).contains("RUNNING"))
         .unwrap_or(false)
@@ -62,12 +62,12 @@ pub fn install_rustdesk(bundled: &Path) -> Result<(), String> {
         }
     }
 
-    if !run_ok("sc.exe", &["config", "RustDesk", "start=", "auto"]) {
+    if !run_ok(r"C:\Windows\System32\sc.exe", &["config", "RustDesk", "start=", "auto"]) {
         return Err("failed to configure RustDesk service".into());
     }
 
     if !service_running("RustDesk") {
-        let _ = run("sc.exe", &["start", "RustDesk"]);
+        let _ = run(r"C:\Windows\System32\sc.exe", &["start", "RustDesk"]);
         if !wait_for(Duration::from_secs(30), || service_running("RustDesk")) {
             return Err("RustDesk service failed to start".into());
         }
@@ -76,9 +76,9 @@ pub fn install_rustdesk(bundled: &Path) -> Result<(), String> {
 }
 
 pub fn restart_service() {
-    let _ = run("sc.exe", &["stop", "RustDesk"]);
+    let _ = run(r"C:\Windows\System32\sc.exe", &["stop", "RustDesk"]);
     thread::sleep(Duration::from_secs(2));
-    let _ = run("sc.exe", &["start", "RustDesk"]);
+    let _ = run(r"C:\Windows\System32\sc.exe", &["start", "RustDesk"]);
     let _ = wait_for(Duration::from_secs(30), || service_running("RustDesk"));
 }
 
@@ -121,7 +121,7 @@ pub fn get_id() -> Option<String> {
 
 pub fn remove_meshcentral() {
     for name in ["Mesh Agent", "MeshCentral Agent", "MeshAgent"] {
-        let _ = run("sc.exe", &["stop", name]);
+        let _ = run(r"C:\Windows\System32\sc.exe", &["stop", name]);
     }
 
     let roots = [
@@ -184,13 +184,13 @@ pub fn install_agent(
     let system = "*S-1-5-18:(OI)(CI)F";
     let admins = "*S-1-5-32-544:(OI)(CI)F";
     if !run_ok(
-        "icacls.exe",
+        r"C:\Windows\System32\icacls.exe",
         &[d.as_ref(), "/inheritance:r", "/grant:r", system, admins],
     ) {
         return Err("failed to secure agent directory".into());
     }
     if !run_ok(
-        "icacls.exe",
+        r"C:\Windows\System32\icacls.exe",
         &[f.as_ref(), "/inheritance:r", "/grant:r", "*S-1-5-18:F", "*S-1-5-32-544:F"],
     ) {
         return Err("failed to secure device configuration".into());
@@ -198,7 +198,7 @@ pub fn install_agent(
 
     let tr = r#""C:\ProgramData\Remote\remote-agent.exe" heartbeat"#;
     if !run_ok(
-        "schtasks.exe",
+        r"C:\Windows\System32\schtasks.exe",
         &[
             "/Create",
             "/TN",
@@ -218,6 +218,6 @@ pub fn install_agent(
     ) {
         return Err("failed to create heartbeat task".into());
     }
-    let _ = run_ok("schtasks.exe", &["/Run", "/TN", "RemoteHeartbeat"]);
+    let _ = run_ok(r"C:\Windows\System32\schtasks.exe", &["/Run", "/TN", "RemoteHeartbeat"]);
     Ok(())
 }

@@ -66,22 +66,21 @@ jobs:
           "$hash  Remote-Setup.exe" | Out-File -Encoding ascii Remote-Setup.exe.sha256
           (Get-Item Remote-Setup.exe).VersionInfo | Format-List ProductName,FileDescription,CompanyName,FileVersion,LegalCopyright
 
-      - name: Trailer test (personalized PE parse)
+      - name: Filename-code + metadata test
         shell: pwsh
         run: |
-          $exp = [DateTimeOffset]::UtcNow.AddMinutes(30).ToUnixTimeSeconds()
-          "test-token-not-a-secret" | target/release/remote-pack.exe append Remote-Setup.exe Remote-Setup-personalized.exe demo-user $exp
+          cargo test -p remote-common
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          target/release/remote-pack.exe verify Remote-Setup-personalized.exe
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          target/release/remote-pack.exe verify Remote-Setup.exe
-          if ($LASTEXITCODE -eq 0) { throw "base installer unexpectedly has trailer" }
-          "base has no trailer (expected), personalized parses OK"
-          $base = (Get-Item Remote-Setup.exe).Length
-          $pers = (Get-Item Remote-Setup-personalized.exe).Length
-          "base=$base personalized=$pers trailer_bytes=$($pers-$base)"
-          Remove-Item Remote-Setup-personalized.exe
-          exit 0
+          $vi = (Get-Item Remote-Setup.exe).VersionInfo
+          $vi | Format-List ProductName,FileDescription,CompanyName,FileVersion,ProductVersion,InternalName,OriginalFilename,LegalCopyright,Comments
+          if ($vi.OriginalFilename -ne 'Remote-Setup.exe') { throw "OriginalFilename missing/wrong" }
+          if ($vi.InternalName -ne 'Remote-Setup') { throw "InternalName missing/wrong" }
+          if ($vi.CompanyName -notmatch 'remote\.serverlab\.cv') { throw "CompanyName lacks publisher domain" }
+          $sig = Get-AuthenticodeSignature Remote-Setup.exe
+          "authenticode status=$($sig.Status) (unsigned expected until a cert exists)"
+          $hits = Select-String -Path crates/*/*.rs,crates/*/src/*.rs,installer/Remote.nsi -Pattern 'ExecutionPolicy|powershell' -ErrorAction SilentlyContinue
+          if ($hits) { $hits; throw "PowerShell found in installer sources" }
+          "no PowerShell / ExecutionPolicy Bypass in installer; enroll+heartbeat are native Rust"
 
       - name: Screenshot wizard + GUI (best effort)
         shell: pwsh
@@ -103,13 +102,10 @@ jobs:
           Start-Sleep 4
           Shot gui-login.png
           Stop-Process -Id $g.Id -Force -ErrorAction SilentlyContinue
-          $exp = [DateTimeOffset]::UtcNow.AddMinutes(30).ToUnixTimeSeconds()
-          "test-token-not-a-secret" | target/release/remote-pack.exe append Remote-Setup.exe Remote-Setup-personalized.exe demo-user $exp
-          $g2 = Start-Process target/release/remote-setup.exe -ArgumentList "--payload","installer/payload","--lang","ko","--installer-exe","Remote-Setup-personalized.exe" -PassThru
+          $g2 = Start-Process target/release/remote-setup.exe -ArgumentList "--payload","installer/payload","--lang","ko","--installer-exe","Remote-Setup-8K2P9-4QX7M-3ND6R-9T5W1-7BCD2-E.exe" -PassThru
           Start-Sleep 4
           Shot gui-account.png
           Stop-Process -Id $g2.Id -Force -ErrorAction SilentlyContinue
-          Remove-Item Remote-Setup-personalized.exe -ErrorAction SilentlyContinue
           Get-ChildItem *.png | ForEach-Object { "$($_.Name) $($_.Length)" }
 
       - name: Agent idle footprint

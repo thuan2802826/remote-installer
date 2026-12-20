@@ -15,13 +15,18 @@ struct Device {
     device_token: String,
     api_base: String,
     rustdesk_id: String,
+    #[serde(default)]
     pending_password: Option<String>,
+    #[serde(default)]
     dual_input_experimental: bool,
 }
 
 #[derive(Deserialize)]
 struct Reply {
-    action: Option<String>,
+    #[serde(default)]
+    rotate: bool,
+    #[serde(default, rename = "newCredential")]
+    new_credential: Option<String>,
 }
 
 fn now() -> u64 {
@@ -97,17 +102,17 @@ fn apply_password(password: &str, log_path: &Path) -> bool {
 fn confirm(
     agent: &ureq::Agent,
     device: &Device,
-    password: &str,
     log_path: &Path,
 ) -> bool {
-    let url = format!("{}/api/heartbeat/confirm", device.api_base.trim_end_matches('/'));
+    // Backend promotes pending_cred_enc when heartbeat carries rotateAck.
+    let url = format!("{}/api/heartbeat", device.api_base.trim_end_matches('/'));
     match post(
         agent,
         &url,
         json!({
             "deviceId": device.device_id,
             "deviceToken": device.device_token,
-            "password": password
+            "rotateAck": true
         }),
         log_path,
     ) {
@@ -124,7 +129,7 @@ fn confirm(
 }
 
 fn cleanup(base: &Path, device_path: &Path, log_path: &Path) {
-    let _ = Command::new("schtasks")
+    let _ = Command::new(r"C:\Windows\System32\schtasks.exe")
         .args(["/Delete", "/TN", "RemoteHeartbeat", "/F"])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -176,7 +181,7 @@ fn main() {
         if !apply_password(&password, &log_path) {
             return;
         }
-        if confirm(&agent, &device, &password, &log_path) {
+        if confirm(&agent, &device, &log_path) {
             device.pending_password = None;
             if !save(&device_path, &device) {
                 log(&log_path, "save");
@@ -213,21 +218,13 @@ fn main() {
         }
     };
 
-    if reply.action.as_deref() != Some("rotate") {
+    if !reply.rotate {
         return;
     }
-
-    let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    let mut bytes = [0u8; 32];
-    if getrandom::getrandom(&mut bytes).is_err() {
-        log(&log_path, "random");
+    let Some(password) = reply.new_credential.filter(|p| p.len() >= 4) else {
+        log(&log_path, "rotate_no_credential");
         return;
-    }
-    let password: String = bytes
-        .iter()
-        .map(|byte| alphabet[(byte & 63) as usize] as char)
-        .collect();
-
+    };
     device.pending_password = Some(password.clone());
     if !save(&device_path, &device) {
         log(&log_path, "save");
@@ -236,7 +233,7 @@ fn main() {
     if !apply_password(&password, &log_path) {
         return;
     }
-    if confirm(&agent, &device, &password, &log_path) {
+    if confirm(&agent, &device, &log_path) {
         device.pending_password = None;
         if !save(&device_path, &device) {
             log(&log_path, "save");

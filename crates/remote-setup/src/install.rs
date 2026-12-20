@@ -39,12 +39,32 @@ pub fn login(user: &str, pass: &str) -> Result<(String, String), Fail> {
         &format!("{API}/api/installer/login"),
         json!({ "username": user, "password": pass }),
     ).map_err(|e| api_fail(e, true))?;
-    Ok((field(&v, "token")?, field(&v, "username")?))
+    Ok((field(&v, "enrollToken")?, field(&v, "username")?))
+}
+
+pub struct CodeInfo {
+    pub username: String,
+    pub device_name: String,
+    pub language: String,
+}
+
+/// Validate a filename/manual code WITHOUT consuming it, so the GUI can show
+/// which account/device it binds to before anything is installed.
+pub fn code_info(code: &str) -> Result<CodeInfo, Fail> {
+    let v = post_json(
+        &format!("{API}/api/installer/code-info"),
+        json!({ "code": code }),
+    ).map_err(|e| api_fail(e, false))?;
+    Ok(CodeInfo {
+        username: field(&v, "username")?,
+        device_name: v.get("deviceName").and_then(Value::as_str).unwrap_or("").to_owned(),
+        language: v.get("language").and_then(Value::as_str).unwrap_or("en").to_owned(),
+    })
 }
 
 pub fn run(
     token: &str,
-    username: &str,
+    device_name: &str,
     o: &Opts,
     progress: &dyn Fn(Step),
 ) -> Result<String, Fail> {
@@ -88,14 +108,15 @@ pub fn run(
 
     progress(Step::Enroll);
     let hostname = env::var("COMPUTERNAME").unwrap_or_default();
+    let name = if device_name.trim().is_empty() { hostname.clone() } else { device_name.trim().to_owned() };
     let enrolled = post_json(
         &format!("{API}/api/enroll"),
         json!({
-            "token": token,
+            "enrollToken": token,
             "rustdeskId": id,
-            "password": pw,
-            "hostname": hostname,
-            "username": username
+            "credential": pw,
+            "name": name,
+            "hostname": hostname
         }),
     ).map_err(|e| {
         // A 403 may also mean a device limit; without the response body, token wins.
