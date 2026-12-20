@@ -12,7 +12,7 @@ use windows::core::{BSTR, PCWSTR, VARIANT};
 use windows::Win32::Foundation::{LocalFree, HLOCAL, VARIANT_BOOL};
 use windows::Win32::Security::Authorization::{ConvertStringSidToSidW, SetNamedSecurityInfoW, SE_FILE_OBJECT};
 use windows::Win32::Security::{
-    AddAccessAllowedAceEx, InitializeAcl, ACE_REVISION, ACL, DACL_SECURITY_INFORMATION,
+    AddAccessAllowedAceEx, InitializeAcl, ACE_FLAGS, ACE_REVISION, ACL, DACL_SECURITY_INFORMATION,
     PROTECTED_DACL_SECURITY_INFORMATION, PSID,
 };
 use windows::Win32::Storage::FileSystem::FILE_ALL_ACCESS;
@@ -296,7 +296,7 @@ pub fn restrict_acl(path: &str, inherit: bool) -> bool {
         let acl = acl_buf.as_mut_ptr() as *mut ACL;
         let mut ok = InitializeAcl(acl, acl_buf.len() as u32, ACE_REVISION(2)).is_ok();
         // OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE
-        let flags: u8 = if inherit { 0x01 | 0x02 } else { 0 };
+        let flags = ACE_FLAGS(if inherit { 0x01 | 0x02 } else { 0 });
         if ok {
             for sid in &sids {
                 ok = AddAccessAllowedAceEx(
