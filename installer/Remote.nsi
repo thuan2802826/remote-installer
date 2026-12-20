@@ -13,14 +13,14 @@ RequestExecutionLevel admin
 SetCompressor lzma
 SetDatablockOptimize on
 
-VIProductVersion "1.2.0.0"
+VIProductVersion "1.2.1.0"
 VIAddVersionKey "ProductName" "Remote (remote.serverlab.cv)"
 VIAddVersionKey "CompanyName" "ServerLab - remote.serverlab.cv"
 VIAddVersionKey "FileDescription" "Remote Setup - enroll this computer at remote.serverlab.cv"
 VIAddVersionKey "InternalName" "Remote-Setup"
 VIAddVersionKey "OriginalFilename" "Remote-Setup.exe"
-VIAddVersionKey "ProductVersion" "1.2.0.0"
-VIAddVersionKey "FileVersion" "1.2.0.0"
+VIAddVersionKey "ProductVersion" "1.2.1.0"
+VIAddVersionKey "FileVersion" "1.2.1.0"
 VIAddVersionKey "LegalCopyright" "ServerLab (remote.serverlab.cv); includes unmodified RustDesk (AGPL-3.0)"
 VIAddVersionKey "Comments" "One-click remote access enrollment for remote.serverlab.cv. The one-time setup code is in the downloaded filename, not inside this file."
 
@@ -170,7 +170,7 @@ Section "Install"
     WriteUninstaller "$INSTDIR\Uninstall.exe"
 
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Remote" "DisplayName" "Remote"
-    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Remote" "DisplayVersion" "1.2.0"
+    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Remote" "DisplayVersion" "1.2.1"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Remote" "Publisher" "ServerLab - remote.serverlab.cv"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Remote" "URLInfoAbout" "https://remote.serverlab.cv/"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Remote" "HelpLink" "https://remote.serverlab.cv/"

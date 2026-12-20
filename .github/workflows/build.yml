@@ -85,7 +85,31 @@ jobs:
           $hits = Select-String -Path crates/*/*.rs,crates/*/src/*.rs,installer/Remote.nsi -Pattern 'sc\.exe|schtasks|icacls|PLUGINSDIR' -ErrorAction SilentlyContinue
           if ($hits) { $hits; throw "LOLBin spawn or temp payload found in installer sources" }
           "no sc/schtasks/icacls spawns, no PLUGINSDIR temp payload; SCM + Task Scheduler COM + ACL APIs instead"
-          if ($vi.FileVersion -ne '1.2.0.0') { throw "FileVersion not bumped" }
+          if ($vi.FileVersion -ne '1.2.1.0') { throw "FileVersion not bumped" }
+
+
+      - name: GUI manifest + loader smoke test (Common Controls v6)
+        shell: pwsh
+        run: |
+          $exe = 'target/release/remote-setup.exe'
+          $bytes = [IO.File]::ReadAllBytes($exe)
+          $text = [Text.Encoding]::GetEncoding(28591).GetString($bytes)
+          if ($text -notmatch 'Microsoft\.Windows\.Common-Controls') { throw 'embedded manifest lacks Common Controls dependency' }
+          if ($text -notmatch 'version="6\.0\.0\.0"') { throw 'embedded manifest lacks Common Controls 6.0.0.0' }
+          if ($text -notmatch '6595b64144ccf1df') { throw 'embedded manifest lacks Common Controls publicKeyToken' }
+          if ($text -notmatch 'GetWindowSubclass') { throw 'remote-setup.exe does not import GetWindowSubclass (test would be vacuous)' }
+          if ($text -notmatch 'comctl32\.dll') { throw 'remote-setup.exe does not import comctl32.dll' }
+          'embedded manifest has Common Controls v6; import table references comctl32/GetWindowSubclass'
+          $g = Start-Process $exe -ArgumentList '--payload','installer/payload','--lang','vn' -PassThru
+          try {
+            Start-Sleep 5
+            $g.Refresh()
+            if ($g.HasExited) { throw "remote-setup.exe exited early code=$($g.ExitCode) (loader/manifest failure?)" }
+            if ($g.MainWindowHandle -eq 0) { throw 'remote-setup.exe alive but no main window (loader popup?)' }
+            "remote-setup.exe loader smoke PASS pid=$($g.Id) title=$($g.MainWindowTitle)"
+          } finally {
+            Stop-Process -Id $g.Id -Force -ErrorAction SilentlyContinue
+          }
 
       - name: Task Scheduler COM self-test (real create/run/delete)
         shell: pwsh

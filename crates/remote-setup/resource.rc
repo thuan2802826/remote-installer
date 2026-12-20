@@ -1,8 +1,9 @@
 1 ICON "../../installer/assets/remote.ico"
+1 24 "Remote.manifest"
 
 1 VERSIONINFO
-FILEVERSION 1,1,0,0
-PRODUCTVERSION 1,1,0,0
+FILEVERSION 1,2,1,0
+PRODUCTVERSION 1,2,1,0
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0x0L
 FILEOS 0x40004L
@@ -15,12 +16,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "ServerLab - remote.serverlab.cv"
             VALUE "FileDescription", "Remote Setup GUI - remote.serverlab.cv"
-            VALUE "FileVersion", "1.2.0.0"
+            VALUE "FileVersion", "1.2.1.0"
             VALUE "InternalName", "remote-setup"
             VALUE "LegalCopyright", "ServerLab (remote.serverlab.cv)"
             VALUE "OriginalFilename", "remote-setup.exe"
             VALUE "ProductName", "Remote (remote.serverlab.cv)"
-            VALUE "ProductVersion", "1.2.0.0"
+            VALUE "ProductVersion", "1.2.1.0"
             VALUE "Comments", "One-click remote access enrollment for remote.serverlab.cv"
         END
     END
