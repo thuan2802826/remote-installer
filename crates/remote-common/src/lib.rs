@@ -206,6 +206,74 @@ pub fn post_json(url: &str, body: Value) -> Result<Value, ApiError> {
     }
 }
 
+/// Redact secrets from a setup log before it leaves the machine (and the
+/// backend re-runs the same rules server-side). Covers grouped/plain
+/// one-time installer codes, key=value / JSON secrets, bearer/cookie
+/// headers and standalone 9-digit RustDesk IDs. Deliberately over-eager:
+/// a redacted diagnostic number is cheaper than a leaked credential.
+pub fn redact_log(text: &str) -> String {
+    const KEYS: [&str; 12] = [
+        "password", "passwd", "token", "secret", "credential",
+        "authorization", "cookie", "rustdeskid", "rustdesk_id",
+        "device_token", "input_token", "enrolltoken",
+    ];
+    let mut out = String::with_capacity(text.len());
+    for line in text.lines() {
+        let lower = line.to_ascii_lowercase();
+        let mut redacted_line: Option<String> = None;
+        for key in KEYS {
+            if let Some(pos) = lower.find(key) {
+                let after = &line[pos + key.len()..];
+                if let Some(sep) = after.find(|c| c == '=' || c == ':') {
+                    if sep <= 3 {
+                        redacted_line = Some(format!(
+                            "{}[redacted]",
+                            &line[..pos + key.len() + sep + 1]
+                        ));
+                        break;
+                    }
+                }
+            }
+        }
+        let line = redacted_line.as_deref().unwrap_or(line);
+        // Token scan: grouped code, plain 26-char code, 9-digit ID.
+        let bytes: Vec<char> = line.chars().collect();
+        let mut i = 0;
+        while i < bytes.len() {
+            let c = bytes[i];
+            if c.is_ascii_alphanumeric() {
+                let start = i;
+                while i < bytes.len()
+                    && (bytes[i].is_ascii_alphanumeric() || bytes[i] == '-')
+                {
+                    i += 1;
+                }
+                let tok: String = bytes[start..i].iter().collect();
+                let alnum: String = tok.chars().filter(|c| *c != '-').collect();
+                let grouped_code = tok.len() == 31
+                    && tok.matches('-').count() == 5
+                    && alnum.len() == 26
+                    && alnum.chars().all(|c| c.is_ascii_alphanumeric());
+                let plain_code = tok.len() == 26
+                    && tok.chars().any(|c| c.is_ascii_digit())
+                    && tok.chars().any(|c| c.is_ascii_alphabetic());
+                let rustdesk_id = tok.len() == 9
+                    && tok.chars().all(|c| c.is_ascii_digit());
+                if grouped_code || plain_code || rustdesk_id {
+                    out.push_str("[redacted]");
+                } else {
+                    out.push_str(&tok);
+                }
+            } else {
+                out.push(c);
+                i += 1;
+            }
+        }
+        out.push('\n');
+    }
+    out
+}
+
 #[cfg(test)]
 mod code_tests {
     use super::*;
@@ -223,6 +291,17 @@ mod code_tests {
             assert_eq!(code_from_filename(&PathBuf::from(name)).as_deref(),
                        Some("8K2P94QX7M3ND6R9T5W17BCD2E"), "{name}");
         }
+    }
+    #[test]
+    fn redact_log_removes_secrets() {
+        let log = "code 8K2P9-4QX7M-3ND6R-9T5W1-7BCD2-E plain 8K2P94QX7M3ND6R9T5W17BCD2E\n\
+                   password=hunter2 token: abc123 rustdeskId=282510985 id 282510985\n\
+                   install step: rustdesk failed exit=1";
+        let r = redact_log(log);
+        for secret in ["8K2P9", "hunter2", "abc123", "282510985"] {
+            assert!(!r.contains(secret), "{secret} leaked in {r}");
+        }
+        assert!(r.contains("install step: rustdesk failed"));
     }
     #[test]
     fn filename_without_code() {
