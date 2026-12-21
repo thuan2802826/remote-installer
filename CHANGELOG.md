@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.3.3
+
+- Fix NSIS "Error opening file for writing:
+  C:\Program Files\Remote\remote-setup.exe" Abort/Retry/Ignore dialog
+  when a leftover setup GUI from a previous attempt still holds the
+  payload file locked. Payload now extracts into a per-session
+  `setup-<pid>` subdirectory of the install directory (still Program
+  Files, never %TEMP%) and the GUI runs from there, so extraction can
+  never collide with a locked file. A failed enrollment removes only
+  the session payload and leaves any existing install/binding intact.
+  CI regression test simulates the locked old GUI on the runner.
+- Version bumped to 1.3.3 everywhere.
+
 ## 1.3.2
 
 - Bridge fix for upgrade failing with "RustDesk service failed to
