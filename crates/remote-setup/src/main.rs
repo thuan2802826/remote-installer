@@ -341,15 +341,26 @@ fn drain(a: &Rc<App>) {
             }
             Err((e, true)) if matches!(e, install::Fail::Token) => {
                 log(&format!("install failed: {}", fail_name(&e)));
+                report_failure_async(a, &e);
                 st.code_info = None;
                 a.account.set_text(i18n::strings(i18n::Lang::from_code(&st.lang)).login_needed);
                 a.status.set_text(i18n::strings(i18n::Lang::from_code(&st.lang)).err_token);
             }
             Err((e, _)) => {
                 log(&format!("install failed: {}", fail_name(&e)));
+                report_failure_async(a, &e);
                 let s = i18n::strings(i18n::Lang::from_code(&st.lang));
-                a.status.set_text(match e { install::Fail::Invalid => s.err_invalid, install::Fail::Network => s.err_network, install::Fail::Server => s.err_server, install::Fail::Limit => s.err_limit, install::Fail::Token => s.err_token, install::Fail::Offline => s.err_offline, install::Fail::Generic(_) => s.err_generic });
+                let note = s.log_sent_note;
+                a.status.set_text(&format!("{}{note}", match e { install::Fail::Invalid => s.err_invalid, install::Fail::Network => s.err_network, install::Fail::Server => s.err_server, install::Fail::Limit => s.err_limit, install::Fail::Token => s.err_token, install::Fail::Offline => s.err_offline, install::Fail::Generic(_) => s.err_generic }));
             }
         }
     }
+}
+
+/// Send setup.log to the backend after a failure (best-effort, own
+/// thread, never blocks or masks the original error).
+fn report_failure_async(a: &Rc<App>, e: &install::Fail) {
+    let code = remote_common::normalize_code(&a.code.text());
+    let kind = fail_name(e);
+    thread::spawn(move || install::report_failure(code.as_deref(), &kind));
 }
