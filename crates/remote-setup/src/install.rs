@@ -97,13 +97,18 @@ pub fn report_failure(code: Option<&str>, error_kind: &str) {
     let tail: String = raw.chars().rev().take(32 * 1024).collect::<String>()
         .chars().rev().collect();
     let log = remote_common::redact_log(&tail);
+    // Backend accepts only [A-Za-z0-9._+-] (<=64) for errorKind; the
+    // generic variant carries a free-text message, keep its slug only.
+    let error_kind: String = error_kind.chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || "._+-".contains(*c))
+        .take(64).collect();
     let binding = existing_binding();
     let body = json!({
         "code": code,
         "deviceId": binding.as_ref().map(|b| b.device_id.clone()),
         "deviceToken": binding.as_ref().map(|b| b.device_token.clone()),
         "version": env!("CARGO_PKG_VERSION"),
-        "errorKind": error_kind,
+        "errorKind": if error_kind.is_empty() { "generic".to_owned() } else { error_kind },
         "log": log,
     });
     match post_json(&format!("{}/api/installer/failure-log", api_base()), body) {
