@@ -121,7 +121,7 @@ jobs:
           $cargoVer = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
           if ("$cargoVer.0" -ne $vi.FileVersion) { throw "Cargo workspace version $cargoVer != NSIS FileVersion $($vi.FileVersion)" }
           foreach ($rc in 'crates/remote-agent/resource.rc','crates/remote-setup/resource.rc') {
-            if ((Get-Content $rc -Raw) -notmatch [regex]::Escape("\"FileVersion\", \"$cargoVer.0\"")) { throw "$rc FileVersion out of sync with Cargo $cargoVer" }
+            if ((Get-Content $rc -Raw) -notmatch [regex]::Escape('"FileVersion", "' + $cargoVer + '.0"')) { throw "$rc FileVersion out of sync with Cargo $cargoVer" }
           }
           "version sync OK: $cargoVer"
 
