@@ -1,7 +1,7 @@
 
 1 VERSIONINFO
-FILEVERSION 1,3,0,0
-PRODUCTVERSION 1,3,0,0
+FILEVERSION 1,3,1,0
+PRODUCTVERSION 1,3,1,0
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0x0L
 FILEOS 0x40004L
@@ -14,12 +14,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "ServerLab - remote.serverlab.cv"
             VALUE "FileDescription", "Remote heartbeat agent - remote.serverlab.cv"
-            VALUE "FileVersion", "1.3.0.0"
+            VALUE "FileVersion", "1.3.1.0"
             VALUE "InternalName", "remote-agent"
             VALUE "LegalCopyright", "ServerLab (remote.serverlab.cv)"
             VALUE "OriginalFilename", "remote-agent.exe"
             VALUE "ProductName", "Remote (remote.serverlab.cv)"
-            VALUE "ProductVersion", "1.3.0.0"
+            VALUE "ProductVersion", "1.3.1.0"
             VALUE "Comments", "One-click remote access enrollment for remote.serverlab.cv"
         END
     END

@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.3.1
+
+- Fix upgrade install failing with "RustDesk installation timed out
+  (exe not present)" on a machine that had RustDesk before but whose
+  `C:\Program Files\RustDesk\rustdesk.exe` was missing/corrupt:
+  `--silent-install` exits 0 in seconds and installs nothing in that
+  state, so setup now probes exe/service state into setup.log and
+  repairs manually — stops the RustDesk service if running, places
+  the bundled pinned rustdesk.exe at the canonical path (staged copy,
+  size-verified, locked/corrupt destination replaced or renamed
+  aside), then continues with --install-service, auto-start and
+  service start as usual. The same manual repair backs a failed
+  --install-service, and a service that will not start is
+  re-registered via --install-service from the repaired exe before
+  one retry. A stray `Program Files (x86)` copy is probed/logged
+  only; the canonical destination is unchanged.
+- Version bumped to 1.3.1 everywhere (Cargo workspace, NSIS,
+  .rc resources, setup manifest, CI FileVersion assert).
+
 ## 1.3.0
 
 - Fix installer hanging on "Đang cài đặt RustDesk": all child processes

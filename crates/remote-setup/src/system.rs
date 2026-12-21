@@ -9,6 +9,13 @@ use std::{
 };
 
 pub const RD_EXE: &str = r"C:\Program Files\RustDesk\rustdesk.exe";
+/// Probe-only fallback location (32-bit install dir). The canonical
+/// destination is always `RD_EXE`; this is logged so a stray x86 copy
+/// is visible in setup.log instead of silently confusing diagnosis.
+pub const RD_EXE_X86: &str = r"C:\Program Files (x86)\RustDesk\rustdesk.exe";
+/// Sanity floor for "exe really installed" (a truncated stub from an
+/// interrupted install must not count).
+const RD_MIN_SIZE: u64 = 1_000_000;
 pub const DATA_DIR: &str = r"C:\ProgramData\Remote";
 
 fn log(msg: &str) {
@@ -55,7 +62,126 @@ fn wait_for<F: Fn() -> bool>(timeout: Duration, f: F) -> bool {
 }
 
 fn rd_exe_ready() -> bool {
-    fs::metadata(RD_EXE).map(|m| m.len() > 1_000_000).unwrap_or(false)
+    remote_common::repair::exe_ready(Path::new(RD_EXE), RD_MIN_SIZE)
+}
+
+/// One-line state probe for setup.log: what is actually on disk and in
+/// the SCM before/after each repair decision, so the next field failure
+/// is diagnosable from the log alone.
+fn log_rd_probe(label: &str, bundled: &Path) {
+    let exe = remote_common::repair::file_size(Path::new(RD_EXE));
+    let x86 = remote_common::repair::file_size(Path::new(RD_EXE_X86));
+    let payload = remote_common::repair::file_size(bundled);
+    log(&format!(
+        "rustdesk probe {label}: exe_exists={} exe_size={exe:?} x86_exe_exists={} x86_exe_size={x86:?} bundled_exists={} bundled_size={payload:?} service_exists={} service_running={}",
+        exe.is_some(),
+        x86.is_some(),
+        payload.is_some(),
+        service_exists("RustDesk"),
+        service_running("RustDesk"),
+    ));
+}
+
+/// Manual repair: place the bundled RustDesk exe at the canonical path
+/// ourselves. Needed when the machine was installed before but the exe
+/// is gone/corrupt at `RD_EXE`: `--silent-install` then exits 0 in
+/// seconds and produces nothing (it considers RustDesk already
+/// installed), so waiting for the exe can only time out. The bundled
+/// payload is the complete pinned RustDesk, so copying it in and
+/// continuing with --install-service/auto-start/start is a full repair,
+/// not a workaround.
+fn repair_rustdesk_exe(bundled: &Path, reason: &str) -> Result<(), String> {
+    log(&format!(
+        "sub-step repair: installing bundled rustdesk.exe manually to {RD_EXE} ({reason})"
+    ));
+    log_rd_probe("before-repair", bundled);
+    if service_running("RustDesk") {
+        // Stop first so the destination is not locked by the running
+        // service; the copy helper can still rename a locked exe aside
+        // if the stop does not complete.
+        log("sub-step repair: stopping RustDesk service before replacing exe");
+        let _ = remote_common::winapi::service_stop("RustDesk");
+        let stopped = wait_for(Duration::from_secs(15), || !service_running("RustDesk"));
+        log(&format!(
+            "sub-step repair: RustDesk service stopped={stopped}"
+        ));
+    }
+    let outcome =
+        remote_common::repair::install_bundled_exe(bundled, Path::new(RD_EXE), RD_MIN_SIZE)?;
+    log(&format!(
+        "sub-step repair done: rustdesk.exe placed bundled_size={} dest_size={} replaced_existing={} leftover_old={:?}",
+        outcome.bundled_size,
+        outcome.dest_size,
+        outcome.replaced_existing,
+        outcome.leftover_old.as_ref().map(|p| p.display().to_string()),
+    ));
+    log_rd_probe("after-repair", bundled);
+    if !rd_exe_ready() {
+        return Err("RustDesk repair copy did not produce a usable exe".into());
+    }
+    Ok(())
+}
+
+/// `--install-service` with one repair round: a partial/corrupt exe can
+/// make it fail, so re-run the silent install once and, if the service
+/// is still missing, place the bundled exe manually before retrying.
+fn install_rustdesk_service(
+    bundled: &Path,
+    progress: &dyn Fn(crate::install::Step),
+    // True when the service is already registered but would not start
+    // (stale exe path): --install-service must run to completion to
+    // rewrite the registration, so the early-success predicate (which
+    // is already true) must not kill it immediately.
+    reregister: bool,
+) -> Result<(), String> {
+    progress(crate::install::Step::InstallService);
+    for attempt in 1..=2 {
+        log(&format!(
+            "sub-step start: rustdesk --install-service attempt {attempt} (timeout 60s)"
+        ));
+        match run_until(
+            RD_EXE,
+            &["--install-service"],
+            Duration::from_secs(60),
+            &mut || {
+                if reregister {
+                    service_running("RustDesk")
+                } else {
+                    service_exists("RustDesk")
+                }
+            },
+        ) {
+            Ok(outcome) => log(&format!(
+                "sub-step done: rustdesk --install-service attempt {attempt} timed_out={} early_success={} exit={:?} service_present={}",
+                outcome.timed_out,
+                outcome.early_success,
+                outcome.status.and_then(|s| s.code()),
+                service_exists("RustDesk")
+            )),
+            // A corrupt exe may not even spawn; that is exactly what
+            // the repair round below exists for, not a hard failure.
+            Err(e) => log(&format!(
+                "sub-step failed: rustdesk --install-service attempt {attempt} spawn error: {e}"
+            )),
+        }
+        if service_exists("RustDesk")
+            || wait_for(Duration::from_secs(15), || service_exists("RustDesk"))
+        {
+            return Ok(());
+        }
+        if attempt == 2 {
+            break;
+        }
+        log("sub-step repair: service still missing, re-running --silent-install once");
+        if let Some(src) = bundled.to_str() {
+            let _ = run_timeout(src, &["--silent-install"], Duration::from_secs(120));
+        }
+        if service_exists("RustDesk") {
+            return Ok(());
+        }
+        repair_rustdesk_exe(bundled, "--install-service failed, exe may be corrupt")?;
+    }
+    Err("RustDesk service was not installed".into())
 }
 
 /// Install RustDesk + its service, idempotently: a previous interrupted
@@ -64,10 +190,20 @@ fn rd_exe_ready() -> bool {
 /// process has a hard timeout and null stdio — the v1.2.2 hang was
 /// `Command::output()` waiting on pipes inherited by the long-lived
 /// RustDesk service/tray children.
+///
+/// Repair case (v1.3.0 field failure): exe missing at the canonical
+/// path on a machine that had RustDesk before. `--silent-install`
+/// exits 0 in seconds and installs nothing, so the old code waited
+/// 30s and failed with a bogus timeout on every retry. Now that path
+/// falls back to placing the bundled exe manually
+/// (`repair_rustdesk_exe`) and continues with service install /
+/// auto-start / start as usual.
 pub fn install_rustdesk(
     bundled: &Path,
     progress: &dyn Fn(crate::install::Step),
 ) -> Result<(), String> {
+    log_rd_probe("initial", bundled);
+    let mut repaired_exe = false;
     if rd_exe_ready() {
         log("sub-step skip: rustdesk silent-install (exe already present, resuming)");
     } else {
@@ -81,70 +217,54 @@ pub fn install_rustdesk(
         // the child, keep its service grandchildren.
         let mut last_size = 0u64;
         let mut stable = 0u32;
-        let outcome = run_until(src, &["--silent-install"], Duration::from_secs(120), &mut || {
+        let spawned = run_until(src, &["--silent-install"], Duration::from_secs(120), &mut || {
             let size = fs::metadata(RD_EXE).map(|m| m.len()).unwrap_or(0);
-            if size > 1_000_000 && size == last_size {
+            if size > RD_MIN_SIZE && size == last_size {
                 stable += 1;
             } else {
                 stable = 0;
                 last_size = size;
             }
             stable >= 2
-        })
-        .map_err(|e| format!("rustdesk --silent-install spawn: {e}"))?;
-        log(&format!(
-            "sub-step done: rustdesk --silent-install timed_out={} early_success={} exit={:?} exe_present={}",
-            outcome.timed_out,
-            outcome.early_success,
-            outcome.status.and_then(|s| s.code()),
-            rd_exe_ready()
-        ));
-        if !rd_exe_ready()
-            && !wait_for(Duration::from_secs(30), rd_exe_ready)
-        {
-            return Err("RustDesk installation timed out (exe not present)".into());
-        }
-    }
-
-    if service_exists("RustDesk") {
-        log("sub-step skip: rustdesk --install-service (service already present)");
-    } else {
-        progress(crate::install::Step::InstallService);
-        for attempt in 1..=2 {
-            log(&format!(
-                "sub-step start: rustdesk --install-service attempt {attempt} (timeout 60s)"
-            ));
-            let outcome = run_until(
-                RD_EXE,
-                &["--install-service"],
-                Duration::from_secs(60),
-                &mut || service_exists("RustDesk"),
-            )
-            .map_err(|e| format!("rustdesk --install-service spawn: {e}"))?;
-            log(&format!(
-                "sub-step done: rustdesk --install-service attempt {attempt} timed_out={} early_success={} exit={:?} service_present={}",
+        });
+        match spawned {
+            Ok(outcome) => log(&format!(
+                "sub-step done: rustdesk --silent-install timed_out={} early_success={} exit={:?} exe_present={}",
                 outcome.timed_out,
                 outcome.early_success,
                 outcome.status.and_then(|s| s.code()),
-                service_exists("RustDesk")
-            ));
-            if service_exists("RustDesk")
-                || wait_for(Duration::from_secs(15), || service_exists("RustDesk"))
-            {
-                break;
-            }
-            if attempt == 1 {
-                // Partial/corrupt exe from an interrupted install can make
-                // --install-service fail: repair by re-running the silent
-                // install once, then retry the service install.
-                log("sub-step repair: service still missing, re-running --silent-install once");
-                if let Some(src) = bundled.to_str() {
-                    let _ = run_timeout(src, &["--silent-install"], Duration::from_secs(120));
-                }
-            } else {
-                return Err("RustDesk service was not installed".into());
-            }
+                rd_exe_ready()
+            )),
+            // Even a spawn failure is repairable by manual copy below;
+            // only a missing/too-small bundled payload is fatal there.
+            Err(e) => log(&format!(
+                "sub-step failed: rustdesk --silent-install spawn error: {e}"
+            )),
         }
+        // Grace period for a detached installer child still writing
+        // the exe after its parent exited, then repair manually
+        // instead of reporting a timeout when the bundled exe is
+        // perfectly usable.
+        if !rd_exe_ready() && !wait_for(Duration::from_secs(30), rd_exe_ready) {
+            log_rd_probe("silent-install-produced-no-exe", bundled);
+            repair_rustdesk_exe(
+                bundled,
+                "--silent-install exited without producing the exe",
+            )?;
+            repaired_exe = true;
+        }
+    }
+
+    if service_exists("RustDesk") && !repaired_exe {
+        log("sub-step skip: rustdesk --install-service (service already present)");
+    } else if service_exists("RustDesk") {
+        // We just placed the exe manually; rewrite the existing
+        // registration from it so the service cannot keep pointing at
+        // a stale/missing/x86 path while options/password use RD_EXE.
+        log("sub-step repair: re-registering existing service from repaired exe");
+        install_rustdesk_service(bundled, progress, true)?;
+    } else {
+        install_rustdesk_service(bundled, progress, false)?;
     }
 
     if !remote_common::winapi::service_set_auto_start("RustDesk") {
@@ -159,10 +279,23 @@ pub fn install_rustdesk(
         log("sub-step start: rustdesk service start");
         let _ = remote_common::winapi::service_start("RustDesk");
         if !wait_for(Duration::from_secs(30), || service_running("RustDesk")) {
-            return Err("RustDesk service failed to start".into());
+            // The registered service may point at a stale/missing exe
+            // path (e.g. registered before the exe vanished). Re-run
+            // --install-service from the now-repaired canonical exe so
+            // the registration is rewritten, then start once more.
+            log("sub-step repair: service did not start, re-registering via --install-service");
+            log_rd_probe("service-start-failed", bundled);
+            install_rustdesk_service(bundled, progress, true)?;
+            let _ = remote_common::winapi::service_set_auto_start("RustDesk");
+            let _ = remote_common::winapi::service_start("RustDesk");
+            if !wait_for(Duration::from_secs(30), || service_running("RustDesk")) {
+                log_rd_probe("service-start-failed-after-repair", bundled);
+                return Err("RustDesk service failed to start".into());
+            }
         }
         log("sub-step done: rustdesk service running");
     }
+    log_rd_probe("final", bundled);
     Ok(())
 }
 

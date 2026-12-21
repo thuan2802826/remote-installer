@@ -1,6 +1,7 @@
 #[cfg(windows)]
 pub mod winapi;
 pub mod proc;
+pub mod repair;
 pub mod update;
 
 use getrandom::getrandom;

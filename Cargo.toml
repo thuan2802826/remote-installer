@@ -9,7 +9,7 @@ members = ["crates/remote-common", "crates/remote-agent", "crates/remote-setup",
 # and the .rc version resources cannot read Cargo, so CI asserts they match
 # this value; bump all of them together.
 [workspace.package]
-version = "1.3.0"
+version = "1.3.1"
 edition = "2021"
 
 [profile.release]

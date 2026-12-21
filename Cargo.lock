@@ -661,7 +661,7 @@ dependencies = [
 
 [[package]]
 name = "remote-agent"
-version = "1.3.0"
+version = "1.3.1"
 dependencies = [
  "embed-resource",
  "getrandom 0.2.17",
@@ -674,7 +674,7 @@ dependencies = [
 
 [[package]]
 name = "remote-common"
-version = "1.3.0"
+version = "1.3.1"
 dependencies = [
  "ed25519-dalek",
  "getrandom 0.2.17",
@@ -687,14 +687,14 @@ dependencies = [
 
 [[package]]
 name = "remote-pack"
-version = "1.3.0"
+version = "1.3.1"
 dependencies = [
  "remote-common",
 ]
 
 [[package]]
 name = "remote-setup"
-version = "1.3.0"
+version = "1.3.1"
 dependencies = [
  "embed-resource",
  "getrandom 0.2.17",
