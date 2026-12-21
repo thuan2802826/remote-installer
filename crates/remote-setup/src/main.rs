@@ -29,6 +29,7 @@ fn fail_name(e: &install::Fail) -> String {
         install::Fail::Server => "server".into(),
         install::Fail::Limit => "limit".into(),
         install::Fail::Token => "token".into(),
+        install::Fail::Offline => "offline-rendezvous-unreachable".into(),
         install::Fail::Generic(m) => format!("generic: {m}"),
     }
 }
@@ -263,7 +264,7 @@ fn start(a: &Rc<App>) {
             match install::code_info(&code) {
                 Ok(info) => {
                     let opts = install::Opts { payload_dir: payload, lang: i18n::Lang::from_code(&info.language), remove_mesh: mesh, dual_input: dual };
-                    install::run(&code, &info.device_name, &opts,
+                    install::run(&code, &info.device_name, &info.username, &opts,
                         &|s| { let _ = tx.send(Msg::Step(s)); notice.notice(); })
                         .map(|_| info.username)
                         .map_err(|e| (e, true))
@@ -273,7 +274,7 @@ fn start(a: &Rc<App>) {
         } else {
             let login = install::login(&user, &pass).map_err(|e| (e, false));
             match login {
-                Ok((token, name)) => install::run(&token, "", &install::Opts { payload_dir: payload, lang, remove_mesh: mesh, dual_input: dual },
+                Ok((token, name)) => install::run(&token, "", &name, &install::Opts { payload_dir: payload, lang, remove_mesh: mesh, dual_input: dual },
                     &|s| { let _ = tx.send(Msg::Step(s)); notice.notice(); })
                     .map(|_| name).map_err(|e| (e, false)),
                 Err(e) => Err(e),
@@ -300,7 +301,7 @@ fn drain(a: &Rc<App>) {
     let mut done = None;
     for m in msgs {
         match m {
-            Msg::Step(s) => { let st = i18n::strings(i18n::Lang::from_code(&a.state.borrow().lang)); a.status.set_text(match s { install::Step::Login => st.login_step, install::Step::Install => st.install_step, install::Step::Config => st.config_step, install::Step::Enroll => st.enroll_step, install::Step::Task => st.task_step }); }
+            Msg::Step(s) => { let st = i18n::strings(i18n::Lang::from_code(&a.state.borrow().lang)); a.status.set_text(match s { install::Step::Login => st.login_step, install::Step::Install => st.install_step, install::Step::InstallSilent => st.silent_step, install::Step::InstallService => st.service_step, install::Step::ServiceStart => st.service_start_step, install::Step::Config => st.config_step, install::Step::Verify => st.verify_step, install::Step::Enroll => st.enroll_step, install::Step::Task => st.task_step }); }
             Msg::Done(u) => done = Some(Ok(u)),
             Msg::Fail(e, token) => done = Some(Err((e, token))),
             Msg::CodeInfo(Ok((user, device, language))) => {
@@ -347,7 +348,7 @@ fn drain(a: &Rc<App>) {
             Err((e, _)) => {
                 log(&format!("install failed: {}", fail_name(&e)));
                 let s = i18n::strings(i18n::Lang::from_code(&st.lang));
-                a.status.set_text(match e { install::Fail::Invalid => s.err_invalid, install::Fail::Network => s.err_network, install::Fail::Server => s.err_server, install::Fail::Limit => s.err_limit, install::Fail::Token => s.err_token, install::Fail::Generic(_) => s.err_generic });
+                a.status.set_text(match e { install::Fail::Invalid => s.err_invalid, install::Fail::Network => s.err_network, install::Fail::Server => s.err_server, install::Fail::Limit => s.err_limit, install::Fail::Token => s.err_token, install::Fail::Offline => s.err_offline, install::Fail::Generic(_) => s.err_generic });
             }
         }
     }

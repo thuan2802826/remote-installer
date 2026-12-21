@@ -13,14 +13,14 @@ RequestExecutionLevel admin
 SetCompressor lzma
 SetDatablockOptimize on
 
-VIProductVersion "1.2.2.0"
+VIProductVersion "1.3.0.0"
 VIAddVersionKey "ProductName" "Remote (remote.serverlab.cv)"
 VIAddVersionKey "CompanyName" "ServerLab - remote.serverlab.cv"
 VIAddVersionKey "FileDescription" "Remote Setup - enroll this computer at remote.serverlab.cv"
 VIAddVersionKey "InternalName" "Remote-Setup"
 VIAddVersionKey "OriginalFilename" "Remote-Setup.exe"
-VIAddVersionKey "ProductVersion" "1.2.2.0"
-VIAddVersionKey "FileVersion" "1.2.2.0"
+VIAddVersionKey "ProductVersion" "1.3.0.0"
+VIAddVersionKey "FileVersion" "1.3.0.0"
 VIAddVersionKey "LegalCopyright" "ServerLab (remote.serverlab.cv); includes unmodified RustDesk (AGPL-3.0)"
 VIAddVersionKey "Comments" "One-click remote access enrollment for remote.serverlab.cv. The one-time setup code is in the downloaded filename, not inside this file."
 
@@ -150,6 +150,7 @@ Section "Install"
     File "payload\rustdesk.exe"
     File "payload\remote-setup.exe"
     File "payload\remote-agent.exe"
+    File "payload\remote-input-agent.exe"
 
     DetailPrint "$(installing)"
 
@@ -160,6 +161,7 @@ Section "Install"
         Delete "$INSTDIR\rustdesk.exe"
         Delete "$INSTDIR\remote-setup.exe"
         Delete "$INSTDIR\remote-agent.exe"
+        Delete "$INSTDIR\remote-input-agent.exe"
         RMDir "$INSTDIR"
         MessageBox MB_ICONSTOP "$(gui_failed)"
         Abort
@@ -169,11 +171,14 @@ Section "Install"
     ; (RustDesk itself is installed under Program Files\RustDesk).
     Delete "$INSTDIR\remote-setup.exe"
     Delete "$INSTDIR\rustdesk.exe"
+    ; Input agent runs from ProgramData (copied by the setup GUI when
+    ; dual input is ticked); the payload copy is install-time only.
+    Delete "$INSTDIR\remote-input-agent.exe"
 
     WriteUninstaller "$INSTDIR\Uninstall.exe"
 
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Remote" "DisplayName" "Remote"
-    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Remote" "DisplayVersion" "1.2.2"
+    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Remote" "DisplayVersion" "1.3.0"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Remote" "Publisher" "ServerLab - remote.serverlab.cv"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Remote" "URLInfoAbout" "https://remote.serverlab.cv/"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Remote" "HelpLink" "https://remote.serverlab.cv/"
@@ -190,12 +195,24 @@ Section "Uninstall"
     ExecWait '"$INSTDIR\remote-agent.exe" cleanup'
 
     Delete "$INSTDIR\remote-agent.exe"
+    Delete "$INSTDIR\remote-input-agent.exe"
     Delete "$INSTDIR\Uninstall.exe"
     RMDir "$INSTDIR"
 
+    ; $APPDATA with SetShellVarContext all is C:\ProgramData. The agent
+    ; cleanup above already removed tasks/processes/config; remove the
+    ; remaining binaries, logs and update staging.
     Delete "$APPDATA\Remote\device.json"
+    Delete "$APPDATA\Remote\input.json"
+    Delete "$APPDATA\Remote\input-active"
     Delete "$APPDATA\Remote\heartbeat.log"
+    Delete "$APPDATA\Remote\update.log"
+    Delete "$APPDATA\Remote\update-state.json"
     Delete "$APPDATA\Remote\remote-agent.exe"
+    Delete "$APPDATA\Remote\remote-agent.exe.old"
+    Delete "$APPDATA\Remote\remote-input-agent.exe"
+    Delete "$APPDATA\Remote\remote-input-agent.exe.old"
+    RMDir /r "$APPDATA\Remote\update"
     RMDir "$APPDATA\Remote"
 
     DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Remote"

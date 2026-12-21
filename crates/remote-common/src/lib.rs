@@ -1,5 +1,7 @@
 #[cfg(windows)]
 pub mod winapi;
+pub mod proc;
+pub mod update;
 
 use getrandom::getrandom;
 use serde::{Deserialize, Serialize};

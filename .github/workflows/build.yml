@@ -48,7 +48,34 @@ jobs:
         run: |
           Copy-Item target/release/remote-setup.exe installer/payload/
           Copy-Item target/release/remote-agent.exe installer/payload/
+          # Dual-input agent is a hard payload requirement: never ship an
+          # installer whose dual-input checkbox cannot work. The crate
+          # (crates/remote-input-agent, workspace member, version.workspace)
+          # is integrated by the coordinator; fail loudly until then.
+          if (-not (Test-Path crates/remote-input-agent/Cargo.toml)) {
+            throw "crates/remote-input-agent missing: dual-input agent not integrated, refusing to ship incomplete payload"
+          }
+          if (-not (Test-Path target/release/remote-input-agent.exe)) {
+            cargo build --release -p remote-input-agent
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          Copy-Item target/release/remote-input-agent.exe installer/payload/
+          foreach ($f in 'rustdesk.exe','remote-setup.exe','remote-agent.exe','remote-input-agent.exe') {
+            if (-not (Test-Path "installer/payload/$f")) { throw "payload missing $f" }
+          }
           Get-ChildItem installer/payload | ForEach-Object { "{0} {1:N0} bytes" -f $_.Name, $_.Length }
+          # Update-manifest inputs for the coordinator: agent exes + hashes
+          # (manifest itself is signed offline with the Ed25519 key).
+          foreach ($f in 'remote-agent.exe','remote-input-agent.exe') {
+            $hash = (Get-FileHash "target/release/$f" -Algorithm SHA256).Hash.ToLower()
+            $size = (Get-Item "target/release/$f").Length
+            "$hash  $f  $size" | Out-File -Encoding ascii "$f.sha256"
+            "update file $f size=$size sha256=$hash"
+          }
+          & target/release/remote-agent.exe --version
+          if ($LASTEXITCODE -ne 0) { throw "remote-agent --version failed" }
+          & target/release/remote-input-agent.exe --version
+          if ($LASTEXITCODE -ne 0) { throw "remote-input-agent --version failed (required for updater health check)" }
 
       - name: Install NSIS
         shell: pwsh
@@ -88,7 +115,15 @@ jobs:
           $nsi = Get-Content installer/Remote.nsi -Raw
           if ($nsi.IndexOf('MUI_LANGUAGE') -gt $nsi.IndexOf('LangString welcome_title')) { throw 'LangString declared before MUI_LANGUAGE: custom strings render empty' }
           'NSIS LangString order OK (after MUI_LANGUAGE)'
-          if ($vi.FileVersion -ne '1.2.2.0') { throw "FileVersion not bumped" }
+          if ($vi.FileVersion -ne '1.3.0.0') { throw "FileVersion not bumped" }
+          # Workspace Cargo version is the single source of truth; NSIS and
+          # .rc resources must match it.
+          $cargoVer = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          if ("$cargoVer.0" -ne $vi.FileVersion) { throw "Cargo workspace version $cargoVer != NSIS FileVersion $($vi.FileVersion)" }
+          foreach ($rc in 'crates/remote-agent/resource.rc','crates/remote-setup/resource.rc') {
+            if ((Get-Content $rc -Raw) -notmatch [regex]::Escape("\"FileVersion\", \"$cargoVer.0\"")) { throw "$rc FileVersion out of sync with Cargo $cargoVer" }
+          }
+          "version sync OK: $cargoVer"
 
 
       - name: GUI manifest + loader smoke test (Common Controls v6)
@@ -212,6 +247,10 @@ jobs:
           path: |
             Remote-Setup.exe
             Remote-Setup.exe.sha256
+            target/release/remote-agent.exe
+            target/release/remote-input-agent.exe
+            remote-agent.exe.sha256
+            remote-input-agent.exe.sha256
             wizard.png
             gui-login.png
             gui-account.png

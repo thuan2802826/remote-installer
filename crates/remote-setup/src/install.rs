@@ -19,7 +19,17 @@ fn api_base() -> String {
 pub const HOST: &str = "remote.serverlab.cv";
 pub const KEY: &str = "pqI2OeRmxa2xYmoOqLHDTeyzyPwAA6nXukibyOL7cV8=";
 
-pub enum Step { Login, Install, Config, Enroll, Task }
+pub enum Step {
+    Login,
+    Install,
+    InstallSilent,
+    InstallService,
+    ServiceStart,
+    Config,
+    Verify,
+    Enroll,
+    Task,
+}
 
 pub struct Opts {
     pub payload_dir: PathBuf,
@@ -28,7 +38,7 @@ pub struct Opts {
     pub dual_input: bool,
 }
 
-pub enum Fail { Invalid, Network, Server, Limit, Token, Generic(String) }
+pub enum Fail { Invalid, Network, Server, Limit, Token, Offline, Generic(String) }
 
 fn api_fail(e: ApiError, auth: bool) -> Fail {
     match e {
@@ -74,38 +84,141 @@ pub fn code_info(code: &str) -> Result<CodeInfo, Fail> {
     })
 }
 
+struct ExistingBinding {
+    device_id: String,
+    device_token: String,
+    rustdesk_id: String,
+    username: Option<String>,
+    has_input_token: bool,
+}
+
+/// A previous install's binding, if device.json is present and parseable.
+/// Reinstalling (e.g. to enable dual input, or repairing config/service)
+/// must not enroll a duplicate device when the account matches.
+fn existing_binding() -> Option<ExistingBinding> {
+    let dir = Path::new(crate::system::DATA_DIR);
+    let raw = fs::read(dir.join("device.json")).ok()?;
+    let v: Value = serde_json::from_slice(&raw).ok()?;
+    let device_id = v.get("deviceId")?.as_str()?.to_owned();
+    let device_token = v.get("deviceToken")?.as_str()?.to_owned();
+    if device_id.is_empty() || device_token.is_empty() {
+        return None;
+    }
+    let has_input_token = fs::read(dir.join("input.json"))
+        .ok()
+        .and_then(|d| serde_json::from_slice::<Value>(&d).ok())
+        .and_then(|v| {
+            v.get("inputToken")
+                .and_then(|t| t.as_str())
+                .map(|t| !t.is_empty())
+        })
+        .unwrap_or(false);
+    Some(ExistingBinding {
+        device_id,
+        device_token,
+        rustdesk_id: v
+            .get("rustdeskId")
+            .and_then(|x| x.as_str())
+            .unwrap_or_default()
+            .to_owned(),
+        username: v
+            .get("username")
+            .and_then(|x| x.as_str())
+            .filter(|x| !x.is_empty())
+            .map(str::to_owned),
+        has_input_token,
+    })
+}
+
 pub fn run(
     token: &str,
     device_name: &str,
+    username: &str,
     o: &Opts,
     progress: &dyn Fn(Step),
 ) -> Result<String, Fail> {
+    // Decide binding reuse up front: it determines whether we may rotate
+    // the RustDesk password (reuse = backend already knows the current
+    // credential, do not change it) and whether enroll is skipped.
+    let existing = existing_binding();
+    let mut reuse: Option<ExistingBinding> = None;
+    if let Some(b) = existing {
+        let account_matches = match &b.username {
+            Some(u) => u.eq_ignore_ascii_case(username),
+            // Pre-1.3 device.json has no username: fall back to proving
+            // the binding with an authenticated heartbeat probe below.
+            None => true,
+        };
+        if !account_matches {
+            crate::log("existing binding: account mismatch, will enroll fresh");
+        } else if o.dual_input && !b.has_input_token {
+            // Dual input needs an inputToken, which only enroll issues
+            // today; reusing would leave dual input without a token.
+            crate::log("existing binding: dual input ticked but no input token, will enroll fresh");
+        } else {
+            // Probe: binding must still be accepted by the backend.
+            // A rotate offer in the reply is ignored here — rotation is
+            // only promoted on rotateAck, which the agent sends.
+            let probe = post_json(
+                &format!("{}/api/heartbeat", api_base()),
+                json!({
+                    "deviceId": b.device_id,
+                    "deviceToken": b.device_token,
+                    "agentVersion": env!("CARGO_PKG_VERSION")
+                }),
+            );
+            match probe {
+                Ok(_) => {
+                    crate::log(&format!(
+                        "existing binding: heartbeat probe ok, reusing device (username_known={})",
+                        b.username.is_some()
+                    ));
+                    reuse = Some(b);
+                }
+                Err(e) => {
+                    crate::log(&format!(
+                        "existing binding: heartbeat probe failed ({e}), will enroll fresh"
+                    ));
+                }
+            }
+        }
+    }
+
     if o.remove_mesh {
+        crate::log("install step: remove meshcentral");
         crate::system::remove_meshcentral();
     }
 
     crate::log("install step: rustdesk");
     progress(Step::Install);
-    crate::system::install_rustdesk(&o.payload_dir.join("rustdesk.exe"))
-        .map_err(|e| Fail::Generic(e.to_string()))?;
+    crate::system::install_rustdesk(&o.payload_dir.join("rustdesk.exe"), progress)
+        .map_err(Fail::Generic)?;
 
     crate::log("install step: config");
     progress(Step::Config);
-    let pw = gen_password();
-    crate::system::restart_service();
+    // Order matters (Offline bug): write config + apply options + set
+    // password FIRST, restart the service LAST so it registers with our
+    // rendezvous server, then verify outbound reachability.
     write_configs(o.lang);
-    crate::system::apply_options(o.lang.code());
+    crate::log("sub-step done: rustdesk config files written");
+    let options_ok = crate::system::apply_options(o.lang.code());
+    crate::log(&format!("sub-step done: rustdesk options applied ok={options_ok}"));
 
-    let mut set = false;
-    for _ in 0..5 {
-        if crate::system::set_password(&pw) {
-            set = true;
-            break;
+    let pw = gen_password();
+    if reuse.is_none() {
+        let mut set = false;
+        for _ in 0..5 {
+            if crate::system::set_password(&pw) {
+                set = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(500));
         }
-        thread::sleep(Duration::from_millis(500));
-    }
-    if !set {
-        return Err(Fail::Generic("unable to set RustDesk password".into()));
+        if !set {
+            return Err(Fail::Generic("unable to set RustDesk password".into()));
+        }
+    } else {
+        crate::log("sub-step skip: set password (reusing binding, credential unchanged)");
     }
 
     let mut id = None;
@@ -119,36 +232,113 @@ pub fn run(
         thread::sleep(Duration::from_secs(1));
     }
     let id = id.ok_or_else(|| Fail::Generic("unable to obtain RustDesk ID".into()))?;
+    crate::log(&format!("sub-step done: rustdesk id obtained id={id}"));
 
-    crate::log("install step: enroll");
-    progress(Step::Enroll);
-    let hostname = env::var("COMPUTERNAME").unwrap_or_default();
-    let name = if device_name.trim().is_empty() { hostname.clone() } else { device_name.trim().to_owned() };
-    let enrolled = post_json(
-        &format!("{}/api/enroll", api_base()),
-        json!({
-            "enrollToken": token,
-            "rustdeskId": id,
-            "credential": pw,
-            "name": name,
-            "hostname": hostname
-        }),
-    ).map_err(|e| {
-        // A 403 may also mean a device limit; without the response body, token wins.
-        api_fail(e, false)
-    })?;
-    let device_id = field(&enrolled, "deviceId")?;
-    let device_token = field(&enrolled, "deviceToken")?;
+    // Binding was for a different RustDesk ID (reimaged / ID changed):
+    // fall back to a fresh enroll, setting the password we skipped.
+    if let Some(b) = &reuse {
+        if !b.rustdesk_id.is_empty() && b.rustdesk_id != id {
+            crate::log("existing binding: rustdesk id mismatch, will enroll fresh");
+            reuse = None;
+            let mut set = false;
+            for _ in 0..5 {
+                if crate::system::set_password(&pw) {
+                    set = true;
+                    break;
+                }
+                thread::sleep(Duration::from_millis(500));
+            }
+            if !set {
+                return Err(Fail::Generic("unable to set RustDesk password".into()));
+            }
+        }
+    }
 
-    crate::log("install step: heartbeat task");
+    if !crate::system::restart_service() {
+        return Err(Fail::Generic(
+            "RustDesk service did not reach Running after final restart".into(),
+        ));
+    }
+
+    crate::log("install step: verify rendezvous");
+    progress(Step::Verify);
+    if !crate::system::verify_rendezvous() {
+        crate::log("install failed: rendezvous unreachable, device would be Offline");
+        return Err(Fail::Offline);
+    }
+
+    let (device_id, device_token, input_token) = if let Some(b) = reuse {
+        crate::log("install step: enroll skipped (existing binding reused)");
+        progress(Step::Enroll);
+        // input token (if dual was already on) stays in input.json;
+        // install_agent rewrites it from the existing file via reuse path
+        // only when dual is ticked, so pass the stored one through.
+        let stored_input = if o.dual_input {
+            fs::read(Path::new(crate::system::DATA_DIR).join("input.json"))
+                .ok()
+                .and_then(|d| serde_json::from_slice::<Value>(&d).ok())
+                .and_then(|v| {
+                    v.get("inputToken")
+                        .and_then(|t| t.as_str())
+                        .map(str::to_owned)
+                })
+        } else {
+            None
+        };
+        (b.device_id, b.device_token, stored_input)
+    } else {
+        crate::log("install step: enroll");
+        progress(Step::Enroll);
+        let hostname = env::var("COMPUTERNAME").unwrap_or_default();
+        let name = if device_name.trim().is_empty() {
+            hostname.clone()
+        } else {
+            device_name.trim().to_owned()
+        };
+        let enrolled = post_json(
+            &format!("{}/api/enroll", api_base()),
+            json!({
+                "enrollToken": token,
+                "rustdeskId": id,
+                "credential": pw,
+                "name": name,
+                "hostname": hostname,
+                "dualInput": o.dual_input
+            }),
+        )
+        .map_err(|e| api_fail(e, false))?;
+        let device_id = field(&enrolled, "deviceId")?;
+        let device_token = field(&enrolled, "deviceToken")?;
+        let input_token = enrolled
+            .get("inputToken")
+            .and_then(Value::as_str)
+            .filter(|t| !t.is_empty())
+            .map(str::to_owned);
+        crate::log(&format!(
+            "sub-step done: enroll ok input_token_issued={}",
+            input_token.is_some()
+        ));
+        (device_id, device_token, input_token)
+    };
+    let reuse_binding = existing_binding()
+        .map(|b| b.device_id == device_id)
+        .unwrap_or(false);
+
+    crate::log("install step: agent tasks");
     progress(Step::Task);
-    crate::system::install_agent(
-        &o.payload_dir.join("remote-agent.exe"),
-        &device_id,
-        &device_token,
-        &id,
-        o.dual_input,
-    ).map_err(|e| Fail::Generic(e.to_string()))?;
+    crate::system::install_agent(&crate::system::AgentInstall {
+        agent_src: &o.payload_dir.join("remote-agent.exe"),
+        input_src: &o.payload_dir.join("remote-input-agent.exe"),
+        device_id: &device_id,
+        device_token: &device_token,
+        input_token: input_token.as_deref(),
+        rustdesk_id: &id,
+        username,
+        api_base: API,
+        dual: o.dual_input,
+        reuse_binding,
+    })
+    .map_err(Fail::Generic)?;
 
     Ok(id)
 }

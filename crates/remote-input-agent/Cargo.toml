@@ -1,0 +1,57 @@
+[package]
+name = "remote-input-agent"
+version.workspace = true
+edition = "2021"
+license = "Apache-2.0"
+description = "Two-seat input multiplexer for Windows: host physical seat + remote virtual seat (overlay cursor, click-to-steer, IME text-commit, game mode)"
+
+[lib]
+name = "remote_input_mux"
+path = "src/lib.rs"
+
+[[bin]]
+name = "input-mux-demo"
+path = "src/bin/demo.rs"
+
+[[bin]]
+name = "remote-input-agent"
+path = "src/bin/host_agent.rs"
+
+[features]
+default = []
+# Virtual Xbox 360 pad via ViGEmBus (driver must be installed separately, signed).
+# Off by default: no driver dependency in the base build.
+vigem = ["dep:vigem-client"]
+
+[dependencies]
+# Host-agent IPC (JSON lines from the trusted local broker / rclient gateway).
+serde_json = "1"
+# Outbound WS relay client (blocking, no async runtime). native-tls chosen
+# over rustls: on Windows it is Schannel (system cert store, no bundled root
+# store, no C/asm crypto to cross-build for msvc), on Linux system OpenSSL.
+# Smallest binary + builds windows-msvc/gnu and Linux from one feature set.
+tungstenite = { version = "0.30.0", default-features = false, features = ["handshake", "native-tls"] }
+# Only used on Windows; kept target-gated so the platform-independent core
+# (seat/ownership/IME/game logic) builds and unit-tests on Linux CI too.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_Threading",
+    "Win32_UI_Input",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_HiDpi",
+    "Win32_System_StationsAndDesktops",
+    "Win32_Security",
+] }
+vigem-client = { version = "0.1", optional = true, features = ["unstable_xtarget_notification"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
