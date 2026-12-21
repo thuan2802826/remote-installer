@@ -35,12 +35,12 @@ use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
 };
 use windows::Win32::System::Services::{
-    ChangeServiceConfigW, CloseServiceHandle, ControlService, OpenSCManagerW, OpenServiceW,
-    QueryServiceStatusEx, StartServiceW, SC_HANDLE, SC_MANAGER_CONNECT, SC_STATUS_PROCESS_INFO,
-    SERVICE_AUTO_START, SERVICE_CHANGE_CONFIG, SERVICE_CONTROL_STOP, SERVICE_NO_CHANGE,
-    ENUM_SERVICE_TYPE, SERVICE_ERROR, SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_START,
-    SERVICE_STATUS, SERVICE_STATUS_PROCESS,
-    SERVICE_STOP,
+    ChangeServiceConfigW, CloseServiceHandle, ControlService, DeleteService, OpenSCManagerW,
+    OpenServiceW, QueryServiceConfigW, QueryServiceStatusEx, StartServiceW, SC_HANDLE,
+    SC_MANAGER_CONNECT, SC_STATUS_PROCESS_INFO, SERVICE_AUTO_START, SERVICE_CHANGE_CONFIG,
+    SERVICE_CONTROL_STOP, SERVICE_NO_CHANGE, SERVICE_QUERY_CONFIG, ENUM_SERVICE_TYPE,
+    SERVICE_ERROR, SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_START, SERVICE_STATUS,
+    SERVICE_STATUS_PROCESS, SERVICE_STOP,
 };
 use windows::Win32::System::TaskScheduler::{
     IBootTrigger, IExecAction, ILogonTrigger, IRegisteredTask, ITaskService, ITimeTrigger,
@@ -117,10 +117,141 @@ pub fn service_set_auto_start(name: &str) -> bool {
 }
 
 pub fn service_start(name: &str) -> bool {
+    service_start_detailed(name).is_ok()
+}
+
+/// Win32 error code inside a windows-crate error (HRESULT_FROM_WIN32
+/// packs it in the low 16 bits), for setup.log: "service failed to
+/// start" alone is not diagnosable, 1053/1069/2/5 are.
+fn win32_code(e: &windows::core::Error) -> u32 {
+    (e.code().0 as u32) & 0xFFFF
+}
+
+pub fn service_start_detailed(name: &str) -> Result<(), String> {
     let Some(svc) = open_service(name, SERVICE_START) else {
-        return false;
+        return Err("open service for start failed".into());
     };
-    unsafe { StartServiceW(svc.0, None).is_ok() }
+    unsafe {
+        StartServiceW(svc.0, None)
+            .map_err(|e| format!("StartService win32_error={} ({e})", win32_code(&e)))
+    }
+}
+
+/// Everything setup.log needs to explain a service that will not start:
+/// registration (ImagePath/account/start type) plus live status and the
+/// exit codes SCM recorded for the last run.
+#[derive(Debug, Default)]
+pub struct ServiceDiag {
+    pub exists: bool,
+    pub state: u32,
+    pub win32_exit_code: u32,
+    pub service_specific_exit_code: u32,
+    pub pid: u32,
+    pub image_path: String,
+    pub account: String,
+    pub start_type: u32,
+    pub service_type: u32,
+    pub error_control: u32,
+}
+
+impl ServiceDiag {
+    pub fn summary(&self) -> String {
+        format!(
+            "exists={} state={}({}) pid={} win32_exit={} service_exit={} image_path={:?} account={:?} start_type={} service_type={} error_control={}",
+            self.exists,
+            crate::repair::service_state_name(self.state),
+            self.state,
+            self.pid,
+            self.win32_exit_code,
+            self.service_specific_exit_code,
+            self.image_path,
+            self.account,
+            self.start_type,
+            self.service_type,
+            self.error_control,
+        )
+    }
+}
+
+pub fn service_diag(name: &str) -> ServiceDiag {
+    let mut diag = ServiceDiag::default();
+    let Some(svc) = open_service(name, SERVICE_QUERY_STATUS | SERVICE_QUERY_CONFIG) else {
+        return diag;
+    };
+    diag.exists = true;
+    unsafe {
+        let mut status = SERVICE_STATUS_PROCESS::default();
+        let mut needed = 0u32;
+        let buf = std::slice::from_raw_parts_mut(
+            &mut status as *mut _ as *mut u8,
+            std::mem::size_of::<SERVICE_STATUS_PROCESS>(),
+        );
+        if QueryServiceStatusEx(svc.0, SC_STATUS_PROCESS_INFO, Some(buf), &mut needed).is_ok() {
+            diag.state = status.dwCurrentState.0;
+            diag.win32_exit_code = status.dwWin32ExitCode;
+            diag.service_specific_exit_code = status.dwServiceSpecificExitCode;
+            diag.pid = status.dwProcessId;
+        }
+        // QueryServiceConfigW: first call sizes the buffer.
+        let mut needed = 0u32;
+        let _ = QueryServiceConfigW(svc.0, None, 0, &mut needed);
+        if needed > 0 {
+            let mut buf = vec![0u8; needed as usize];
+            let config = buf.as_mut_ptr()
+                as *mut windows::Win32::System::Services::QUERY_SERVICE_CONFIGW;
+            if QueryServiceConfigW(svc.0, Some(config), needed, &mut needed).is_ok() {
+                let config = &*config;
+                diag.service_type = config.dwServiceType.0;
+                diag.start_type = config.dwStartType.0;
+                diag.error_control = config.dwErrorControl.0;
+                diag.image_path = config.lpBinaryPathName.to_string().unwrap_or_default();
+                diag.account = config.lpServiceStartName.to_string().unwrap_or_default();
+            }
+        }
+    }
+    diag
+}
+
+/// Delete the service registration entirely (caller stops it first and
+/// waits for it to disappear; SCM keeps it "marked for deletion" while
+/// handles/processes linger). Used to re-register cleanly from the
+/// canonical exe instead of trusting a stale/broken registration.
+pub fn service_delete(name: &str) -> Result<(), String> {
+    const DELETE_ACCESS: u32 = 0x0001_0000;
+    let Some(svc) = open_service(name, DELETE_ACCESS) else {
+        return Err("open service for delete failed".into());
+    };
+    unsafe {
+        DeleteService(svc.0)
+            .map_err(|e| format!("DeleteService win32_error={} ({e})", win32_code(&e)))
+    }
+}
+
+/// Rewrite ImagePath + account + auto-start in place. Fallback when the
+/// registration cannot be deleted/recreated (marked-for-deletion limbo)
+/// or `--install-service` left a stale path behind.
+pub fn service_set_image_path(name: &str, image_path: &str, account: &str) -> Result<(), String> {
+    let Some(svc) = open_service(name, SERVICE_CHANGE_CONFIG) else {
+        return Err("open service for config change failed".into());
+    };
+    let path_w = wide(image_path);
+    let account_w = wide(account);
+    unsafe {
+        ChangeServiceConfigW(
+            svc.0,
+            ENUM_SERVICE_TYPE(SERVICE_NO_CHANGE),
+            SERVICE_AUTO_START,
+            SERVICE_ERROR(SERVICE_NO_CHANGE),
+            PCWSTR(path_w.as_ptr()),
+            PCWSTR::null(),
+            None,
+            PCWSTR::null(),
+            PCWSTR(account_w.as_ptr()),
+            PCWSTR::null(),
+            PCWSTR::null(),
+        )
+        .map_err(|e| format!("ChangeServiceConfig win32_error={} ({e})", win32_code(&e)))
+    }
 }
 
 pub fn service_stop(name: &str) -> bool {

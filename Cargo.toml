@@ -3,13 +3,13 @@ resolver = "2"
 # NOTE for coordinator: crates/remote-input-agent joins here when its
 # source is copied in (see README "Input agent integration point").
 # It must use version.workspace = true like every other crate.
-members = ["crates/remote-common", "crates/remote-agent", "crates/remote-setup", "crates/remote-pack", "crates/remote-input-agent"]
+members = ["crates/remote-common", "crates/remote-agent", "crates/remote-setup", "crates/remote-pack", "crates/remote-input-agent", "crates/remote-service"]
 
 # Single source of truth for the product version. NSIS (installer/Remote.nsi)
 # and the .rc version resources cannot read Cargo, so CI asserts they match
 # this value; bump all of them together.
 [workspace.package]
-version = "1.3.1"
+version = "1.3.2"
 edition = "2021"
 
 [profile.release]

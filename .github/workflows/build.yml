@@ -115,7 +115,7 @@ jobs:
           $nsi = Get-Content installer/Remote.nsi -Raw
           if ($nsi.IndexOf('MUI_LANGUAGE') -gt $nsi.IndexOf('LangString welcome_title')) { throw 'LangString declared before MUI_LANGUAGE: custom strings render empty' }
           'NSIS LangString order OK (after MUI_LANGUAGE)'
-          if ($vi.FileVersion -ne '1.3.1.0') { throw "FileVersion not bumped" }
+          if ($vi.FileVersion -ne '1.3.2.0') { throw "FileVersion not bumped" }
           # Workspace Cargo version is the single source of truth; NSIS and
           # .rc resources must match it.
           $cargoVer = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
@@ -204,6 +204,17 @@ jobs:
           if ($left) { throw "self-test task was not deleted" }
           "scheduled-task COM path proven on runner, task cleaned up"
 
+      - name: Own RemoteService self-test (real SCM install/start/stop/delete)
+        shell: pwsh
+        run: |
+          & target/release/remote-service.exe --version
+          & target/release/remote-service.exe selftest
+          "service-selftest exit=$LASTEXITCODE"
+          if ($LASTEXITCODE -ne 0) { throw "RemoteService self-test failed" }
+          $left = Get-Service -Name RemoteService -ErrorAction SilentlyContinue
+          if ($left) { throw "self-test service was not deleted" }
+          "own RemoteService proven on runner, service cleaned up"
+
       - name: Screenshot wizard + GUI (best effort)
         shell: pwsh
         continue-on-error: true
@@ -249,6 +260,7 @@ jobs:
             Remote-Setup.exe.sha256
             target/release/remote-agent.exe
             target/release/remote-input-agent.exe
+            target/release/remote-service.exe
             remote-agent.exe.sha256
             remote-input-agent.exe.sha256
             wizard.png

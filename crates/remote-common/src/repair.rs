@@ -185,6 +185,59 @@ pub fn install_bundled_exe(
     })
 }
 
+/// Split a Windows service ImagePath into (exe, args). Handles the
+/// quoted form RustDesk registers (`"C:\Program Files\RustDesk\
+/// rustdesk.exe" --service`) and the unquoted form, where the exe ends
+/// at the first `.exe` (the path itself contains spaces).
+pub fn parse_image_path(image_path: &str) -> (String, String) {
+    let s = image_path.trim();
+    if let Some(rest) = s.strip_prefix('"') {
+        if let Some(end) = rest.find('"') {
+            return (
+                rest[..end].to_string(),
+                rest[end + 1..].trim().to_string(),
+            );
+        }
+    }
+    let lower = s.to_ascii_lowercase();
+    if let Some(pos) = lower.find(".exe") {
+        let end = pos + 4;
+        return (s[..end].to_string(), s[end..].trim().to_string());
+    }
+    match s.split_once(char::is_whitespace) {
+        Some((exe, args)) => (exe.to_string(), args.trim().to_string()),
+        None => (s.to_string(), String::new()),
+    }
+}
+
+/// True when a service ImagePath points at exactly `exe`
+/// (case-insensitive, `/` tolerated) and carries `required_arg` as a
+/// whole argument. A stale registration pointing at a payload copy, an
+/// x86 path, or missing `--service` must not be trusted: starting it
+/// either fails or runs the wrong thing while looking "installed".
+pub fn image_path_matches(image_path: &str, exe: &str, required_arg: &str) -> bool {
+    let (path, args) = parse_image_path(image_path);
+    let norm = |p: &str| p.replace('/', "\\").to_ascii_lowercase();
+    norm(&path) == norm(exe)
+        && args
+            .split_whitespace()
+            .any(|a| a.eq_ignore_ascii_case(required_arg))
+}
+
+/// Human name for an SCM `dwCurrentState` value, for setup.log.
+pub fn service_state_name(state: u32) -> &'static str {
+    match state {
+        1 => "stopped",
+        2 => "start-pending",
+        3 => "stop-pending",
+        4 => "running",
+        5 => "continue-pending",
+        6 => "pause-pending",
+        7 => "paused",
+        _ => "unknown",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -295,6 +348,47 @@ mod tests {
         assert!(err.contains("too small"), "{err}");
         assert!(!dest.exists());
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn image_path_quoted_with_service_arg_matches() {
+        let exe = r"C:\Program Files\RustDesk\rustdesk.exe";
+        assert!(image_path_matches(
+            r#""C:\Program Files\RustDesk\rustdesk.exe" --service"#,
+            exe,
+            "--service"
+        ));
+        // Unquoted + case/slash differences still match.
+        assert!(image_path_matches(
+            r"c:/program files/rustdesk/RUSTDESK.EXE --service",
+            exe,
+            "--service"
+        ));
+    }
+
+    #[test]
+    fn image_path_stale_or_missing_arg_rejected() {
+        let exe = r"C:\Program Files\RustDesk\rustdesk.exe";
+        // Stale payload/x86 registration, missing --service, and an arg
+        // that merely contains the flag as a substring must all fail:
+        // trusting any of these is how a service "exists" but never
+        // starts (Korea machine, v1.3.1).
+        for bad in [
+            r#""C:\Program Files\Remote\rustdesk.exe" --service"#,
+            r#""C:\Program Files (x86)\RustDesk\rustdesk.exe" --service"#,
+            r#""C:\Program Files\RustDesk\rustdesk.exe""#,
+            r#""C:\Program Files\RustDesk\rustdesk.exe" --service-mode"#,
+            "",
+        ] {
+            assert!(!image_path_matches(bad, exe, "--service"), "{bad}");
+        }
+    }
+
+    #[test]
+    fn service_state_names() {
+        assert_eq!(service_state_name(1), "stopped");
+        assert_eq!(service_state_name(4), "running");
+        assert_eq!(service_state_name(99), "unknown");
     }
 
     #[test]

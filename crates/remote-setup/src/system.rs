@@ -80,6 +80,174 @@ fn log_rd_probe(label: &str, bundled: &Path) {
         service_exists("RustDesk"),
         service_running("RustDesk"),
     ));
+    log_service_diag(label);
+}
+
+/// Full SCM registration + status for setup.log. The v1.3.1 field
+/// failure ("service failed to start" after two silent 30s waits) was
+/// undiagnosable because none of ImagePath/account/exit codes were
+/// recorded; now every start decision logs them.
+fn log_service_diag(label: &str) {
+    let diag = remote_common::winapi::service_diag("RustDesk");
+    log(&format!("rustdesk service diag {label}: {}", diag.summary()));
+}
+
+/// Stop the service gracefully, then terminate any leftover rustdesk.exe
+/// processes (GUI/tray/session server). A user-session RustDesk GUI left
+/// open during upgrade (Korea machine screenshot: GUI "Ready" while the
+/// installer ran) holds the IPC/single-instance the service process
+/// needs, so the freshly started service exits immediately and SCM
+/// reports it stopped. The install consent covers closing it; the
+/// service respawns its own tray/server after start.
+fn stop_rustdesk_processes(reason: &str) {
+    if service_running("RustDesk") {
+        log(&format!("sub-step: stopping RustDesk service ({reason})"));
+        let _ = remote_common::winapi::service_stop("RustDesk");
+        let stopped = wait_for(Duration::from_secs(15), || !service_running("RustDesk"));
+        log(&format!("sub-step: RustDesk service stopped={stopped}"));
+    }
+    let pids = remote_common::winapi::process_pids_by_name("rustdesk.exe");
+    if !pids.is_empty() {
+        log(&format!(
+            "sub-step: closing {} leftover rustdesk.exe process(es) ({reason})",
+            pids.len()
+        ));
+        let killed = remote_common::winapi::kill_processes_by_name("rustdesk.exe");
+        let gone = wait_for(Duration::from_secs(10), || {
+            remote_common::winapi::process_pids_by_name("rustdesk.exe").is_empty()
+        });
+        log(&format!(
+            "sub-step: leftover rustdesk.exe killed={killed} gone={gone}"
+        ));
+    }
+}
+
+/// Poll until Running, logging state/exit-code transitions and bailing
+/// early when SCM reports the service stopped with an error instead of
+/// burning the full timeout in silence.
+fn wait_service_running(timeout: Duration) -> bool {
+    let end = Instant::now() + timeout;
+    let mut last_state = u32::MAX;
+    while Instant::now() < end {
+        let diag = remote_common::winapi::service_diag("RustDesk");
+        if diag.state != last_state {
+            log(&format!(
+                "sub-step: rustdesk service state={}({}) pid={} win32_exit={} service_exit={}",
+                remote_common::repair::service_state_name(diag.state),
+                diag.state,
+                diag.pid,
+                diag.win32_exit_code,
+                diag.service_specific_exit_code
+            ));
+            last_state = diag.state;
+        }
+        if diag.state == 4 {
+            return true;
+        }
+        if diag.state == 1 && (diag.win32_exit_code != 0 || diag.service_specific_exit_code != 0) {
+            // Stopped with a recorded error: it will not come up on its
+            // own; let the repair round run now.
+            thread::sleep(Duration::from_secs(2));
+            if service_running("RustDesk") {
+                return true;
+            }
+            return false;
+        }
+        thread::sleep(Duration::from_secs(1));
+    }
+    service_running("RustDesk")
+}
+
+fn start_service_once(label: &str) -> bool {
+    log_service_diag(label);
+    match remote_common::winapi::service_start_detailed("RustDesk") {
+        Ok(()) => log(&format!("sub-step: rustdesk service start requested ({label})")),
+        Err(e) => log(&format!("sub-step failed: rustdesk service start ({label}): {e}")),
+    }
+    let running = wait_service_running(Duration::from_secs(30));
+    log(&format!(
+        "sub-step: rustdesk service running={running} ({label})"
+    ));
+    if !running {
+        log_service_diag(&format!("{label}-failed"));
+    }
+    running
+}
+
+/// Start the RustDesk service, repairing the registration cleanly if it
+/// will not come up: close leftover GUI processes, delete the stale
+/// service, re-register from the canonical exe, verify ImagePath is
+/// exactly `"<RD_EXE>" --service` (rewriting it + LocalSystem account
+/// in place if not), then start again. This is a bridge until the
+/// own-built Remote service replaces the RustDesk service entirely.
+fn start_service_robust() -> Result<(), String> {
+    if service_running("RustDesk") {
+        log("sub-step skip: rustdesk service start (already running)");
+        return Ok(());
+    }
+    stop_rustdesk_processes("before service start");
+    if start_service_once("initial") {
+        return Ok(());
+    }
+
+    log("sub-step repair: service did not start, re-registering cleanly");
+    stop_rustdesk_processes("before service re-register");
+    match remote_common::winapi::service_delete("RustDesk") {
+        Ok(()) => {
+            log("sub-step repair: old RustDesk service registration deleted");
+            let gone = wait_for(Duration::from_secs(15), || !service_exists("RustDesk"));
+            log(&format!("sub-step repair: service registration gone={gone}"));
+        }
+        Err(e) => log(&format!(
+            "sub-step repair: delete service failed ({e}), will rewrite config in place"
+        )),
+    }
+    if !service_exists("RustDesk") {
+        let _ = run_logged(
+            "rustdesk --install-service (clean re-register)",
+            RD_EXE,
+            &["--install-service"],
+            Duration::from_secs(60),
+        );
+        let _ = wait_for(Duration::from_secs(15), || service_exists("RustDesk"));
+    }
+    if !service_exists("RustDesk") {
+        log_service_diag("re-register-failed");
+        return Err("RustDesk service could not be re-registered".into());
+    }
+    // Verify the registration actually points at the canonical exe with
+    // --service; rewrite ImagePath/account if it does not.
+    let diag = remote_common::winapi::service_diag("RustDesk");
+    log(&format!("rustdesk service diag after-re-register: {}", diag.summary()));
+    if !remote_common::repair::image_path_matches(&diag.image_path, RD_EXE, "--service") {
+        let image_path = format!("\"{RD_EXE}\" --service");
+        log(&format!(
+            "sub-step repair: rewriting service ImagePath to {image_path} account=LocalSystem"
+        ));
+        match remote_common::winapi::service_set_image_path(
+            "RustDesk",
+            &image_path,
+            "LocalSystem",
+        ) {
+            Ok(()) => log("sub-step repair: service ImagePath rewritten"),
+            Err(e) => log(&format!("sub-step repair: ImagePath rewrite failed: {e}")),
+        }
+    }
+    if !remote_common::winapi::service_set_auto_start("RustDesk") {
+        log("sub-step repair: set auto-start failed");
+    }
+    stop_rustdesk_processes("before final service start");
+    if start_service_once("after-re-register") {
+        // The renamed-aside old exe is unlocked now that the GUI that
+        // held it is closed; clean it up best-effort.
+        let _ = fs::remove_file(format!("{RD_EXE}.remote-old"));
+        return Ok(());
+    }
+    let diag = remote_common::winapi::service_diag("RustDesk");
+    Err(format!(
+        "RustDesk service failed to start after clean re-register: {}",
+        diag.summary()
+    ))
 }
 
 /// Manual repair: place the bundled RustDesk exe at the canonical path
@@ -203,6 +371,11 @@ pub fn install_rustdesk(
     progress: &dyn Fn(crate::install::Step),
 ) -> Result<(), String> {
     log_rd_probe("initial", bundled);
+    // Close any open RustDesk GUI/tray first: it locks the exe being
+    // replaced and holds the IPC the service needs to start (v1.3.1
+    // field failure: GUI "Ready" open during upgrade, service never
+    // reached Running). The service is restarted below.
+    stop_rustdesk_processes("installer taking over RustDesk");
     let mut repaired_exe = false;
     if rd_exe_ready() {
         log("sub-step skip: rustdesk silent-install (exe already present, resuming)");
@@ -273,28 +446,8 @@ pub fn install_rustdesk(
     log("sub-step done: rustdesk service auto-start configured");
 
     progress(crate::install::Step::ServiceStart);
-    if service_running("RustDesk") {
-        log("sub-step skip: rustdesk service start (already running)");
-    } else {
-        log("sub-step start: rustdesk service start");
-        let _ = remote_common::winapi::service_start("RustDesk");
-        if !wait_for(Duration::from_secs(30), || service_running("RustDesk")) {
-            // The registered service may point at a stale/missing exe
-            // path (e.g. registered before the exe vanished). Re-run
-            // --install-service from the now-repaired canonical exe so
-            // the registration is rewritten, then start once more.
-            log("sub-step repair: service did not start, re-registering via --install-service");
-            log_rd_probe("service-start-failed", bundled);
-            install_rustdesk_service(bundled, progress, true)?;
-            let _ = remote_common::winapi::service_set_auto_start("RustDesk");
-            let _ = remote_common::winapi::service_start("RustDesk");
-            if !wait_for(Duration::from_secs(30), || service_running("RustDesk")) {
-                log_rd_probe("service-start-failed-after-repair", bundled);
-                return Err("RustDesk service failed to start".into());
-            }
-        }
-        log("sub-step done: rustdesk service running");
-    }
+    start_service_robust()?;
+    log("sub-step done: rustdesk service running");
     log_rd_probe("final", bundled);
     Ok(())
 }
@@ -305,14 +458,18 @@ pub fn install_rustdesk(
 /// the device showed Offline. Waits for Running; logs each phase.
 pub fn restart_service() -> bool {
     log("sub-step start: rustdesk service restart (final, after config)");
-    let _ = remote_common::winapi::service_stop("RustDesk");
-    let stopped = wait_for(Duration::from_secs(15), || !service_running("RustDesk"));
-    log(&format!("sub-step: rustdesk service stopped={stopped}"));
+    stop_rustdesk_processes("final restart after config");
     thread::sleep(Duration::from_secs(1));
-    let _ = remote_common::winapi::service_start("RustDesk");
-    let running = wait_for(Duration::from_secs(30), || service_running("RustDesk"));
-    log(&format!("sub-step done: rustdesk service restart running={running}"));
-    running
+    match start_service_robust() {
+        Ok(()) => {
+            log("sub-step done: rustdesk service restart running=true");
+            true
+        }
+        Err(e) => {
+            log(&format!("sub-step failed: rustdesk service restart: {e}"));
+            false
+        }
+    }
 }
 
 pub fn apply_options(lang: &str) -> bool {

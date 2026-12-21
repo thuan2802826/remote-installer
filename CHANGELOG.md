@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.3.2
+
+- Bridge fix for upgrade failing with "RustDesk service failed to
+  start": setup now logs full SCM diagnostics (ImagePath, account,
+  start type, state, Win32/service exit codes) at every start
+  decision, closes leftover RustDesk GUI/tray processes before
+  replacing the exe or starting the service (an open GUI held the IPC
+  and the service exited immediately), and on start failure deletes
+  the stale registration, re-registers cleanly from the canonical
+  exe, verifies ImagePath is exactly `"<exe>" --service` (rewriting
+  ImagePath + LocalSystem account in place if not), then retries.
+- New own-built `remote-service` crate (RemoteService, SYSTEM):
+  presence heartbeat, boot auto-update check, supervision core with
+  restart backoff. First step of the own-service + remote-core +
+  own-web-client architecture; CI proves real SCM
+  install/start/stop/delete on the Windows runner. Not yet wired into
+  the installer payload — scheduled tasks remain the bridge.
+- Version bumped to 1.3.2 everywhere.
+
 ## 1.3.1
 
 - Fix upgrade install failing with "RustDesk installation timed out
