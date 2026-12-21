@@ -93,6 +93,52 @@ jobs:
           "$hash  Remote-Setup.exe" | Out-File -Encoding ascii Remote-Setup.exe.sha256
           (Get-Item Remote-Setup.exe).VersionInfo | Format-List ProductName,FileDescription,CompanyName,FileVersion,LegalCopyright
 
+      - name: Locked old setup GUI regression test (no Abort/Retry/Ignore)
+        shell: pwsh
+        run: |
+          # v1.3.2 on the Korea machine: a leftover Remote Setup GUI kept
+          # C:\Program Files\Remote\remote-setup.exe locked, so extracting
+          # the payload over it popped NSIS's English Abort/Retry/Ignore
+          # dialog. Simulate exactly that: old GUI running from INSTDIR,
+          # then run the new installer silently. It must extract into a
+          # per-session setup-<pid> subdir and reach its own GUI instead.
+          $inst = "$env:ProgramFiles\Remote"
+          New-Item -ItemType Directory -Force $inst | Out-Null
+          Copy-Item target/release/remote-setup.exe "$inst\remote-setup.exe" -Force
+          Copy-Item target/release/remote-agent.exe "$inst\remote-agent.exe" -Force
+          $old = Start-Process "$inst\remote-setup.exe" -ArgumentList '--payload','installer/payload','--lang','vn' -PassThru
+          $installer = $null
+          try {
+            Start-Sleep 4
+            if ($old.HasExited) { throw 'old GUI exited early; lock simulation vacuous' }
+            $installer = Start-Process "$PWD\Remote-Setup.exe" -ArgumentList '/S' -PassThru
+            $sessionDir = $null
+            foreach ($i in 1..30) {
+              Start-Sleep 2
+              $sessionDir = Get-ChildItem $inst -Directory -Filter 'setup-*' -ErrorAction SilentlyContinue |
+                Where-Object { Test-Path "$($_.FullName)\remote-setup.exe" } | Select-Object -First 1
+              if ($sessionDir) { break }
+              if ($installer.HasExited) { break }
+            }
+            if (-not $sessionDir) { throw 'installer never extracted payload into a per-session setup-* dir (locked-file dialog?)' }
+            "payload extracted to $($sessionDir.FullName) while old GUI pid=$($old.Id) holds $inst\remote-setup.exe"
+            $sessionGui = Get-Process remote-setup -ErrorAction SilentlyContinue |
+              Where-Object { $_.Path -like "$inst\setup-*\remote-setup.exe" } | Select-Object -First 1
+            if (-not $sessionGui) { throw 'session setup GUI not running from per-session dir' }
+            # End the session GUI: installer must clean its payload dir and
+            # exit without touching the locked old file.
+            Stop-Process -Id $sessionGui.Id -Force
+            if (-not $installer.WaitForExit(60000)) { throw 'installer did not exit after session GUI ended' }
+            if (Test-Path $sessionDir.FullName) { throw 'per-session payload dir not cleaned up' }
+            if (-not (Test-Path "$inst\remote-setup.exe")) { throw 'locked old remote-setup.exe was removed' }
+            "locked-GUI regression PASS installer_exit=$($installer.ExitCode)"
+          } finally {
+            if ($installer -and -not $installer.HasExited) { Stop-Process -Id $installer.Id -Force -ErrorAction SilentlyContinue }
+            Get-Process remote-setup -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            Start-Sleep 2
+            Remove-Item $inst -Recurse -Force -ErrorAction SilentlyContinue
+          }
+
       - name: Filename-code + metadata test
         shell: pwsh
         run: |
@@ -115,7 +161,7 @@ jobs:
           $nsi = Get-Content installer/Remote.nsi -Raw
           if ($nsi.IndexOf('MUI_LANGUAGE') -gt $nsi.IndexOf('LangString welcome_title')) { throw 'LangString declared before MUI_LANGUAGE: custom strings render empty' }
           'NSIS LangString order OK (after MUI_LANGUAGE)'
-          if ($vi.FileVersion -ne '1.3.2.0') { throw "FileVersion not bumped" }
+          if ($vi.FileVersion -ne '1.3.3.0') { throw "FileVersion not bumped" }
           # Workspace Cargo version is the single source of truth; NSIS and
           # .rc resources must match it.
           $cargoVer = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
