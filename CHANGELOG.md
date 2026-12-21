@@ -11,6 +11,11 @@
   never collide with a locked file. A failed enrollment removes only
   the session payload and leaves any existing install/binding intact.
   CI regression test simulates the locked old GUI on the runner.
+- Failed installs now send the tail of setup.log (redacted client- and
+  server-side: installer codes, passwords, tokens, RustDesk IDs) to the
+  backend, authenticated by the one-time code or existing device
+  binding, so support reads it server-side instead of asking for
+  screenshots. The GUI says the error log was sent for support.
 - Version bumped to 1.3.3 everywhere.
 
 ## 1.3.2
