@@ -81,6 +81,7 @@ pub struct Strings {
     pub code_label: &'static str,
     pub code_hint: &'static str,
     pub checking_code: &'static str,
+    pub log_sent_note: &'static str,
 }
 
 pub fn strings(lang: Lang) -> Strings {
@@ -118,6 +119,7 @@ pub fn strings(lang: Lang) -> Strings {
             code_label: "Mã cài đặt",
             code_hint: "Mã nằm trong tên file. Nếu file bị đổi tên, nhập mã hiện trên web.",
             checking_code: "Đang kiểm tra mã...",
+            log_sent_note: " Nhật ký lỗi đã được gửi lên máy chủ để hỗ trợ sửa.",
         },
         Lang::En => Strings {
             title: "Remote Setup",
@@ -152,6 +154,7 @@ pub fn strings(lang: Lang) -> Strings {
             code_label: "Setup code",
             code_hint: "The code is in the filename. If renamed, type the code shown on the web.",
             checking_code: "Checking code...",
+            log_sent_note: " The error log was sent to the server for support.",
         },
         Lang::Ko => Strings {
             title: "Remote 설정",
@@ -186,6 +189,7 @@ pub fn strings(lang: Lang) -> Strings {
             code_label: "설치 코드",
             code_hint: "코드는 파일 이름에 있습니다. 이름이 바뀌었으면 웹에 표시된 코드를 입력하세요.",
             checking_code: "코드 확인 중...",
+            log_sent_note: " 오류 로그가 지원을 위해 서버로 전송되었습니다.",
         },
         Lang::Zh => Strings {
             title: "远程设置",
@@ -220,6 +224,7 @@ pub fn strings(lang: Lang) -> Strings {
             code_label: "安装代码",
             code_hint: "代码在文件名中。如果文件已改名，请输入网页上显示的代码。",
             checking_code: "正在检查代码...",
+            log_sent_note: " 错误日志已发送到服务器以便支持处理。",
         },
     }
 }
