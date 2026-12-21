@@ -13,14 +13,14 @@ RequestExecutionLevel admin
 SetCompressor lzma
 SetDatablockOptimize on
 
-VIProductVersion "1.3.2.0"
+VIProductVersion "1.3.3.0"
 VIAddVersionKey "ProductName" "Remote (remote.serverlab.cv)"
 VIAddVersionKey "CompanyName" "ServerLab - remote.serverlab.cv"
 VIAddVersionKey "FileDescription" "Remote Setup - enroll this computer at remote.serverlab.cv"
 VIAddVersionKey "InternalName" "Remote-Setup"
 VIAddVersionKey "OriginalFilename" "Remote-Setup.exe"
-VIAddVersionKey "ProductVersion" "1.3.2.0"
-VIAddVersionKey "FileVersion" "1.3.2.0"
+VIAddVersionKey "ProductVersion" "1.3.3.0"
+VIAddVersionKey "FileVersion" "1.3.3.0"
 VIAddVersionKey "LegalCopyright" "ServerLab (remote.serverlab.cv); includes unmodified RustDesk (AGPL-3.0)"
 VIAddVersionKey "Comments" "One-click remote access enrollment for remote.serverlab.cv. The one-time setup code is in the downloaded filename, not inside this file."
 
@@ -31,6 +31,7 @@ VIAddVersionKey "Comments" "One-click remote access enrollment for remote.server
 !define MUI_ABORTWARNING
 
 Var LangCode
+Var PayloadDir
 
 !define MUI_WELCOMEPAGE_TITLE "$(welcome_title)"
 !define MUI_WELCOMEPAGE_TEXT "$(welcome_text)"
@@ -143,10 +144,23 @@ FunctionEnd
 Section "Install"
     SetShellVarContext all
 
-    ; Payload goes straight to the install directory (Program Files),
-    ; never extracted to %TEMP% and executed from there: temp-exec of a
-    ; dropped binary is a classic dropper pattern ML models flag.
-    SetOutPath "$INSTDIR"
+    ; Payload goes to a per-session subdirectory of the install
+    ; directory (Program Files), never extracted to %TEMP% and executed
+    ; from there: temp-exec of a dropped binary is a classic dropper
+    ; pattern ML models flag. The unique subdir matters: a leftover
+    ; setup GUI from a previous attempt keeps $INSTDIR\remote-setup.exe
+    ; locked, and overwriting it made NSIS pop the English
+    ; Abort/Retry/Ignore "Error opening file for writing" dialog
+    ; (Korea machine, v1.3.2). A fresh directory cannot collide with
+    ; any locked file, so no such dialog can appear.
+    System::Call 'kernel32::GetCurrentProcessId() i .r0'
+    StrCpy $PayloadDir "$INSTDIR\setup-$0"
+    ${If} ${FileExists} "$PayloadDir\remote-setup.exe"
+        StrCpy $PayloadDir "$INSTDIR\setup-$0-$HWNDPARENT"
+    ${EndIf}
+    CreateDirectory "$INSTDIR"
+    CreateDirectory "$PayloadDir"
+    SetOutPath "$PayloadDir"
     File "payload\rustdesk.exe"
     File "payload\remote-setup.exe"
     File "payload\remote-agent.exe"
@@ -154,31 +168,43 @@ Section "Install"
 
     DetailPrint "$(installing)"
 
-    ExecWait '"$INSTDIR\remote-setup.exe" --payload "$INSTDIR" --installer-exe "$EXEPATH" --lang $LangCode' $0
+    ExecWait '"$PayloadDir\remote-setup.exe" --payload "$PayloadDir" --installer-exe "$EXEPATH" --lang $LangCode' $0
 
     ${If} $0 != 0
-        ; Enrollment did not complete: leave no half-installed payload.
-        Delete "$INSTDIR\rustdesk.exe"
-        Delete "$INSTDIR\remote-setup.exe"
-        Delete "$INSTDIR\remote-agent.exe"
-        Delete "$INSTDIR\remote-input-agent.exe"
-        RMDir "$INSTDIR"
-        MessageBox MB_ICONSTOP "$(gui_failed)"
+        ; Enrollment did not complete: remove only this session's
+        ; payload. An existing install/binding in $INSTDIR is left
+        ; untouched so a failed upgrade never breaks the old agent.
+        Delete "$PayloadDir\rustdesk.exe"
+        Delete "$PayloadDir\remote-setup.exe"
+        Delete "$PayloadDir\remote-agent.exe"
+        Delete "$PayloadDir\remote-input-agent.exe"
+        RMDir "$PayloadDir"
+        MessageBox MB_ICONSTOP|MB_OK "$(gui_failed)" /SD IDOK
         Abort
     ${EndIf}
 
-    ; Setup GUI and the bundled RustDesk copy are install-time only
-    ; (RustDesk itself is installed under Program Files\RustDesk).
-    Delete "$INSTDIR\remote-setup.exe"
-    Delete "$INSTDIR\rustdesk.exe"
-    ; Input agent runs from ProgramData (copied by the setup GUI when
-    ; dual input is ticked); the payload copy is install-time only.
-    Delete "$INSTDIR\remote-input-agent.exe"
+    ; Keep the agent copy in $INSTDIR (uninstaller + DisplayIcon).
+    ; Rename any locked previous copy aside first (renaming a running
+    ; exe is allowed) so CopyFiles never hits a locked destination.
+    ${If} ${FileExists} "$INSTDIR\remote-agent.exe"
+        Rename "$INSTDIR\remote-agent.exe" "$INSTDIR\remote-agent.exe.old-$0"
+    ${EndIf}
+    CopyFiles /SILENT "$PayloadDir\remote-agent.exe" "$INSTDIR\remote-agent.exe"
+    Delete "$INSTDIR\remote-agent.exe.old-$0"
+
+    ; Setup GUI, bundled RustDesk and input-agent payload copies are
+    ; install-time only (RustDesk installs under Program Files\RustDesk,
+    ; input agent runs from ProgramData).
+    Delete "$PayloadDir\remote-setup.exe"
+    Delete "$PayloadDir\rustdesk.exe"
+    Delete "$PayloadDir\remote-agent.exe"
+    Delete "$PayloadDir\remote-input-agent.exe"
+    RMDir "$PayloadDir"
 
     WriteUninstaller "$INSTDIR\Uninstall.exe"
 
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Remote" "DisplayName" "Remote"
-    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Remote" "DisplayVersion" "1.3.2"
+    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Remote" "DisplayVersion" "1.3.3"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Remote" "Publisher" "ServerLab - remote.serverlab.cv"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Remote" "URLInfoAbout" "https://remote.serverlab.cv/"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Remote" "HelpLink" "https://remote.serverlab.cv/"
