@@ -84,6 +84,34 @@ pub fn code_info(code: &str) -> Result<CodeInfo, Fail> {
     })
 }
 
+/// Best-effort: send the tail of setup.log to the backend after a failed
+/// install so support can read it server-side instead of asking the user
+/// to screenshot it. Auth is the one-time installer code (or the existing
+/// device binding); the log is redacted here and again server-side.
+/// Failure to send is logged locally and never masks the original error.
+pub fn report_failure(code: Option<&str>, error_kind: &str) {
+    let dir = env::var("ProgramData").map(PathBuf::from)
+        .unwrap_or_else(|_| env::temp_dir()).join("Remote");
+    let raw = fs::read_to_string(dir.join("setup.log")).unwrap_or_default();
+    // Last ~32KB: the failing steps are at the end.
+    let tail: String = raw.chars().rev().take(32 * 1024).collect::<String>()
+        .chars().rev().collect();
+    let log = remote_common::redact_log(&tail);
+    let binding = existing_binding();
+    let body = json!({
+        "code": code,
+        "deviceId": binding.as_ref().map(|b| b.device_id.clone()),
+        "deviceToken": binding.as_ref().map(|b| b.device_token.clone()),
+        "version": env!("CARGO_PKG_VERSION"),
+        "errorKind": error_kind,
+        "log": log,
+    });
+    match post_json(&format!("{}/api/installer/failure-log", api_base()), body) {
+        Ok(_) => crate::log("failure log sent to server for support"),
+        Err(e) => crate::log(&format!("failure log send failed ({e}); original error stands")),
+    }
+}
+
 struct ExistingBinding {
     device_id: String,
     device_token: String,
