@@ -178,7 +178,8 @@ Section "Install"
         Delete "$PayloadDir\remote-setup.exe"
         Delete "$PayloadDir\remote-agent.exe"
         Delete "$PayloadDir\remote-input-agent.exe"
-        RMDir "$PayloadDir"
+        SetOutPath "$INSTDIR"
+        RMDir /r "$PayloadDir"
         MessageBox MB_ICONSTOP|MB_OK "$(gui_failed)" /SD IDOK
         Abort
     ${EndIf}
@@ -199,7 +200,8 @@ Section "Install"
     Delete "$PayloadDir\rustdesk.exe"
     Delete "$PayloadDir\remote-agent.exe"
     Delete "$PayloadDir\remote-input-agent.exe"
-    RMDir "$PayloadDir"
+    SetOutPath "$INSTDIR"
+    RMDir /r "$PayloadDir"
 
     WriteUninstaller "$INSTDIR\Uninstall.exe"
 
