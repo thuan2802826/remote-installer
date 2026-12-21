@@ -99,7 +99,7 @@ touched; no re-enroll. Log: `C:\ProgramData\Remote\update.log`.
 
 CI refuses to ship without the dual-input agent. To integrate: copy the
 crate to `crates/remote-input-agent`, add it to workspace `members`, use
-`version.workspace = true` (single version source, currently 1.3.2), and
+`version.workspace = true` (single version source, currently 1.3.3), and
 support `--version` printing the version (updater health check; CI also
 runs it). NSIS already packages `payload\remote-input-agent.exe`; CI
 stages it from `target/release/remote-input-agent.exe`. At install time
